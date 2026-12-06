@@ -1,0 +1,197 @@
+<main class="landing-shell">
+  <section class="landing-card" aria-label="Enigma Collective Entry">
+    <header class="card-header">
+      <h1>Enigma Collective</h1>
+      <p class="subtitle">Choose how you want to enter today.</p>
+    </header>
+
+    <nav class="mode-tabs" role="tablist" aria-label="Entry mode">
+      <button
+        type="button"
+        role="tab"
+        [class.active]="mode() === 'pseudo'"
+        [attr.aria-selected]="mode() === 'pseudo'"
+        (click)="selectMode('pseudo')"
+      >
+        Open Pseudo
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        [class.active]="mode() === 'known'"
+        [attr.aria-selected]="mode() === 'known'"
+        (click)="selectMode('known')"
+      >
+        Known User
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        [class.active]="mode() === 'event'"
+        [attr.aria-selected]="mode() === 'event'"
+        (click)="selectMode('event')"
+      >
+        Event Code
+      </button>
+    </nav>
+
+    @if (mode() === 'pseudo') {
+      <form class="mode-form" (ngSubmit)="submitPseudo()">
+        <p class="mode-hint">
+          Drop in fast with a pseudo. Anonymous players can only join rooms in
+          <strong>waiting</strong> status.
+        </p>
+
+        <label class="field">
+          <span>Pseudo</span>
+          <input
+            type="text"
+            name="pseudo"
+            maxlength="24"
+            placeholder="Pick a display pseudo"
+            [(ngModel)]="pseudo"
+            [disabled]="busy()"
+            required
+          />
+        </label>
+
+        <button type="submit" class="primary-btn" [disabled]="busy()">
+          {{ busy() ? 'Checking...' : 'Enter Waiting Rooms' }}
+        </button>
+      </form>
+    }
+
+    @if (mode() === 'known') {
+      <form class="mode-form" (ngSubmit)="submitKnownUser()">
+        <div class="auth-switch" role="group" aria-label="Account action">
+          <button
+            type="button"
+            class="switch-btn"
+            [class.active]="!creatingAccount()"
+            (click)="toggleCreateAccount(false)"
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            class="switch-btn"
+            [class.active]="creatingAccount()"
+            (click)="toggleCreateAccount(true)"
+          >
+            Create Account
+          </button>
+        </div>
+
+        <p class="mode-hint">
+          @if (!creatingAccount()) {
+            Sign in with your account to keep your identity and send or receive friend invites.
+          } @else {
+            Create an account stored in MySQL to unlock friend invites and persistent identity.
+          }
+        </p>
+
+        <label class="field">
+          <span>Username</span>
+          <input
+            type="text"
+            name="username"
+            autocomplete="username"
+            placeholder="your_username"
+            [(ngModel)]="username"
+            [disabled]="busy()"
+            required
+          />
+        </label>
+
+        @if (creatingAccount()) {
+          <label class="field">
+            <span>Display Alias <small>(optional)</small></span>
+            <input
+              type="text"
+              name="displayAlias"
+              maxlength="24"
+              placeholder="Defaults to username"
+              [(ngModel)]="displayAlias"
+              [disabled]="busy()"
+            />
+          </label>
+        }
+
+        <label class="field">
+          <span>Password</span>
+          <input
+            type="password"
+            name="password"
+            [attr.autocomplete]="creatingAccount() ? 'new-password' : 'current-password'"
+            placeholder="••••••••"
+            [(ngModel)]="password"
+            [disabled]="busy()"
+            required
+          />
+        </label>
+
+        @if (creatingAccount()) {
+          <label class="field">
+            <span>Confirm Password</span>
+            <input
+              type="password"
+              name="confirmPassword"
+              autocomplete="new-password"
+              placeholder="Repeat password"
+              [(ngModel)]="confirmPassword"
+              [disabled]="busy()"
+              required
+            />
+          </label>
+        }
+
+        <button type="submit" class="primary-btn" [disabled]="busy()">
+          {{ busy() ? 'Please wait...' : knownSubmitLabel() }}
+        </button>
+      </form>
+    }
+
+    @if (mode() === 'event') {
+      <form class="mode-form" (ngSubmit)="submitEventCode()">
+        <p class="mode-hint">
+          Join an organized session (such as an HR workshop or team game) using an admin event code.
+        </p>
+
+        <label class="field">
+          <span>Event Code</span>
+          <input
+            type="text"
+            name="eventCode"
+            maxlength="20"
+            placeholder="e.g. HR-TEAM-2026"
+            [(ngModel)]="eventCode"
+            [disabled]="busy()"
+            required
+          />
+        </label>
+
+        <label class="field">
+          <span>Your Name or Pseudo <small>(optional)</small></span>
+          <input
+            type="text"
+            name="eventParticipantName"
+            maxlength="24"
+            placeholder="Shown to your group"
+            [(ngModel)]="eventParticipantName"
+            [disabled]="busy()"
+          />
+        </label>
+
+        <button type="submit" class="primary-btn" [disabled]="busy()">
+          {{ busy() ? 'Validating...' : 'Join Event' }}
+        </button>
+      </form>
+    }
+
+    @if (errorMessage()) {
+      <p class="error-text" role="alert">{{ errorMessage() }}</p>
+    }
+  </section>
+</main>

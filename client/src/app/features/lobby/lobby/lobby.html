@@ -1,0 +1,207 @@
+<main class="lobby-shell">
+  <header class="lobby-header">
+    <div>
+      <h1>Enigma Collective Lobby</h1>
+      <p class="subtitle">
+        @if (session.isOpenPseudo()) {
+          Open Pseudo Mode — browse and join rooms currently in <strong>waiting</strong> status.
+        } @else if (session.isEventGuest()) {
+          Event Session <strong>{{ session.eventCode() }}</strong> — organized workspace.
+        } @else if (session.isSuperAdmin()) {
+          SuperAdmin Oversight — full lobby access and live corporate game monitoring.
+        } @else {
+          Known User — join rooms, host sessions, and invite friends.
+        }
+      </p>
+    </div>
+
+    <div class="user-badge">
+      <span class="role-pill">{{ session.role() || session.track() }}</span>
+      <strong>{{ session.alias() }}</strong>
+      @if (activeRoomCode()) {
+        <span class="room-pill">Room: {{ activeRoomCode() }}</span>
+      }
+      <button type="button" (click)="leaveSession()">Sign Out</button>
+    </div>
+  </header>
+
+  @if (feedbackMessage()) {
+    <div class="banner info" role="status">
+      <span>{{ feedbackMessage() }}</span>
+      <button type="button" (click)="feedbackMessage.set('')">Dismiss</button>
+    </div>
+  }
+
+  @if (session.isKnownUser() && incomingInvites().length > 0) {
+    <section class="banner invite" aria-label="Incoming friend invites">
+      @for (invite of incomingInvites(); track invite.inviteId) {
+        <div class="invite-row">
+          <span>
+            <strong>{{ invite.fromAlias }}</strong> invited you to
+            <strong>{{ invite.gameName }}</strong> ({{ invite.roomCode }})
+          </span>
+          <button type="button" (click)="acceptInvite(invite)">Join Room</button>
+        </div>
+      }
+    </section>
+  }
+
+  <div class="lobby-grid" [class.single-column]="session.isOpenPseudo()">
+    <!-- Left Column: Rooms & SuperAdmin Corporate Oversight -->
+    <div class="main-column">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>
+            {{ session.isEventGuest() ? 'Event Rooms' : 'Available Rooms' }}
+          </h2>
+          @if (canCreateRoom()) {
+            <button type="button" class="primary-btn" (click)="createWaitingRoom()">
+              {{ session.isOpenPseudo() ? 'Create Waiting Room' : 'Create Room' }}
+            </button>
+          }
+        </div>
+
+        @if (!session.isEventGuest()) {
+          <div class="code-row">
+            <input
+              type="text"
+              placeholder="Enter room code"
+              [ngModel]="joinCodeInput()"
+              (ngModelChange)="joinCodeInput.set($event)"
+            />
+            <button type="button" (click)="joinByCode()">Join by Code</button>
+          </div>
+        }
+
+        @if (visibleRooms().length === 0) {
+          <div class="empty-state-box">
+            <p class="empty-state">
+              @if (session.isOpenPseudo()) {
+                No waiting rooms open right now. Start one and wait for other players to join.
+              } @else {
+                No active rooms in this view yet.
+              }
+            </p>
+            @if (session.isOpenPseudo()) {
+              <button type="button" class="primary-btn" (click)="createWaitingRoom()">
+                Create Waiting Room
+              </button>
+            }
+          </div>
+        } @else {
+          <ul class="room-list">
+            @for (room of visibleRooms(); track room.roomId) {
+              <li>
+                <div>
+                  <strong>{{ room.gameName }}</strong>
+                  <span class="meta">
+                    Code: {{ room.code }} · Host: {{ room.hostAlias }} ·
+                    {{ room.playerCount }}/{{ room.maxPlayers }}
+                  </span>
+                </div>
+                <div class="actions">
+                  <span class="status-tag" [class.waiting]="room.status === 'waiting'">
+                    {{ room.status }}
+                  </span>
+                  <button
+                    type="button"
+                    [disabled]="session.isOpenPseudo() && room.status !== 'waiting'"
+                    (click)="joinRoom(room)"
+                  >
+                    Join
+                  </button>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      </section>
+
+      @if (session.isSuperAdmin()) {
+        <section class="panel oversight-panel" aria-label="Ongoing Corporate Games">
+          <div class="panel-header">
+            <h2>Ongoing Corporate Games</h2>
+            <span class="meta">{{ corporateRooms().length }} active</span>
+          </div>
+
+          @if (corporateRooms().length === 0) {
+            <p class="empty-state">No corporate sessions currently running.</p>
+          } @else {
+            <ul class="room-list">
+              @for (corp of corporateRooms(); track corp.roomId) {
+                <li>
+                  <div>
+                    <strong>{{ corp.gameName }}</strong>
+                    <span class="meta">
+                      Event: {{ corp.eventCode }} · Organizer: {{ corp.hostAlias }} ·
+                      {{ corp.playerCount }}/{{ corp.maxPlayers }} players
+                    </span>
+                  </div>
+                  <div class="actions">
+                    <span class="status-tag" [class.waiting]="corp.status === 'waiting'">
+                      {{ corp.status }}
+                    </span>
+                    <button type="button" (click)="observeCorporateRoom(corp)">
+                      Inspect / Observe
+                    </button>
+                  </div>
+                </li>
+              }
+            </ul>
+          }
+        </section>
+      }
+    </div>
+
+    <!-- Right Column: Known User Friends & Admin Event Tools -->
+    @if (!session.isOpenPseudo()) {
+      <aside class="side-column">
+        @if (session.isKnownUser()) {
+          <section class="panel" aria-label="Friends and Invites">
+            <h2>Friends</h2>
+
+            <div class="code-row">
+              <input
+                type="text"
+                placeholder="Add friend by username"
+                [ngModel]="friendUsernameInput()"
+                (ngModelChange)="friendUsernameInput.set($event)"
+              />
+              <button type="button" (click)="addFriend()">Add</button>
+            </div>
+
+            @if (friends().length === 0) {
+              <p class="empty-state">No friends added yet.</p>
+            } @else {
+              <ul class="presence-list">
+                @for (friend of friends(); track friend.userId) {
+                  <li>
+                    <div>
+                      <strong>{{ friend.displayAlias }}</strong>
+                      <span class="meta">{{ friend.status }}</span>
+                    </div>
+                    <button
+                      type="button"
+                      [disabled]="friend.status === 'offline' || !activeRoomCode()"
+                      (click)="inviteFriend(friend)"
+                    >
+                      Invite
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+          </section>
+        }
+
+        @if (session.isAdmin()) {
+          <section class="panel" aria-label="Organizer Event Controls">
+            <h2>Event Hosting</h2>
+            <p class="meta">Create an event code for a corporate or workshop session.</p>
+            <button type="button" class="primary-btn">New Event Code</button>
+          </section>
+        }
+      </aside>
+    }
+  </div>
+</main>

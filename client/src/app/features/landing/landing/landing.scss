@@ -1,0 +1,158 @@
+$border-subtle: rgba(128, 128, 128, 0.25);
+$border-strong: rgba(128, 128, 128, 0.45);
+$surface-soft: rgba(128, 128, 128, 0.08);
+$accent-color: #2563eb;
+$error-color: #d9534f;
+$radius-card: 12px;
+$radius-control: 8px;
+
+.landing-shell {
+  min-height: 80vh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+}
+
+.landing-card {
+  width: 100%;
+  max-width: 460px;
+  border: 1px solid $border-subtle;
+  border-radius: $radius-card;
+  padding: 1.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+
+  .card-header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+
+    h1 {
+      margin: 0;
+      font-size: 1.5rem;
+    }
+
+    .subtitle {
+      margin: 0;
+      opacity: 0.78;
+      font-size: 0.95rem;
+    }
+  }
+}
+
+.mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+  padding: 0.25rem;
+  border-radius: $radius-control;
+  background: $surface-soft;
+  border: 1px solid $border-subtle;
+
+  button {
+    padding: 0.5rem 0.6rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font-weight: 500;
+    cursor: pointer;
+
+    &.active {
+      background: $surface-soft;
+      border-color: $border-strong;
+      font-weight: 600;
+    }
+  }
+}
+
+.mode-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+
+  .mode-hint {
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    opacity: 0.85;
+  }
+}
+
+.auth-switch {
+  display: flex;
+  gap: 0.5rem;
+
+  .switch-btn {
+    flex: 1;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid $border-subtle;
+    border-radius: $radius-control;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+
+    &.active {
+      border-color: $accent-color;
+      font-weight: 600;
+    }
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+
+  small {
+    opacity: 0.7;
+  }
+
+  input {
+    padding: 0.55rem 0.75rem;
+    border: 1px solid $border-subtle;
+    border-radius: $radius-control;
+    background: transparent;
+    color: inherit;
+    font-size: 0.95rem;
+
+    &:focus {
+      outline: 2px solid $accent-color;
+      outline-offset: 1px;
+    }
+  }
+}
+
+.primary-btn {
+  margin-top: 0.2rem;
+  padding: 0.65rem 1rem;
+  border: 1px solid $accent-color;
+  border-radius: $radius-control;
+  background: $accent-color;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.error-text {
+  margin: 0;
+  color: $error-color;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 480px) {
+  .landing-card {
+    padding: 1.25rem;
+  }
+
+  .mode-tabs {
+    grid-template-columns: 1fr;
+  }
+}

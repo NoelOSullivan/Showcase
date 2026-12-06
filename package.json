@@ -1,0 +1,21 @@
+{
+  "name": "squadup",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "server/dist/server.js",
+  "scripts": {
+    "install:client": "npm --prefix client install",
+    "build:client": "npm --prefix client run build",
+    "build:server": "tsc -p server/tsconfig.json",
+    "build": "npm run install:client && npm run build:client && npm run build:server",
+    "start": "node server/dist/server.js"
+  },
+  "dependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.0",
+    "mysql2": "^3.26.1",
+    "typescript": "^7.0.2",
+    "ws": "^8.18.0"
+  }
+}

@@ -42,3 +42,23 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+.env
+.env.*
+!.env.example
+
+
+
+cat << 'EOF' > .env
+PORT=3000
+MYSQL_HOST=srv1317.hstgr.io
+MYSQL_PORT=3306
+MYSQL_USER=u975500142_squadup_user
+MYSQL_PASSWORD=mU9@31Qm9Lw
+MYSQL_DATABASE=u975500142_squadup
+MYSQL_POOL_LIMIT=10
+
+SUPERADMIN_USERNAME=admin
+SUPERADMIN_PASSWORD=ChangeMe123!
+SUPERADMIN_ALIAS=SquadUp Admin
+EOF
