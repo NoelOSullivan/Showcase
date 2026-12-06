@@ -6,7 +6,7 @@
   "main": "server/dist/server.js",
   "scripts": {
     "postinstall": "npm --prefix client install --include=dev",
-    "build:client": "npm --prefix client install --include=dev && npm --prefix client run build",
+    "build:client": "npm --prefix client install --include=dev && npm --prefix client run build && npm run build:server",
     "build:server": "tsc -p server/tsconfig.json",
     "build": "npm run build:client && npm run build:server",
     "start": "node server/dist/server.js"
