@@ -26,7 +26,7 @@ interface AuthApiResponse {
 export class Landing implements OnInit {
   private readonly router = inject(Router);
   protected readonly session = inject(SessionService);
-  private readonly baseUrl = 'http://localhost:8080';
+  private readonly baseUrl = '';
 
   readonly mode = signal<LandingMode>('pseudo');
   readonly creatingAccount = signal<boolean>(false);

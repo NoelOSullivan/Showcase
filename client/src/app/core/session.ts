@@ -20,7 +20,7 @@ export interface CheckAliasResponse {
 
 @Injectable({ providedIn: 'root' })
 export class SessionService {
-  private readonly baseUrl = 'http://localhost:8080';
+  private readonly baseUrl = '';
 
   readonly identity = signal<SessionIdentity | null>(null);
   readonly alias = computed(() => this.identity()?.alias ?? '');
