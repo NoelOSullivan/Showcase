@@ -2,11 +2,11 @@
   "name": "client",
   "version": "0.0.0",
   "scripts": {
-    "ng": "ng",
-    "build": "ng build",
-    "start": "node server/dist/server.js",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "postinstall": "npm --prefix client install",
+    "build:client": "npm --prefix client run build",
+    "build:server": "tsc -p server/tsconfig.json",
+    "build": "npm run build:client && npm run build:server",
+    "start": "node server/dist/server.js"
   },
   "private": true,
   "packageManager": "npm@11.12.1",
