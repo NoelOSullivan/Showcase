@@ -5,7 +5,7 @@
   "type": "commonjs",
   "main": "server/dist/server/server.js",
   "scripts": {
-    "build:client": "npm --prefix client ci && npm --prefix client run build && npm run build:server",
+    "build:client": "npm --prefix client install --no-audit --no-fund && npm --prefix client run build && npm run build:server",
     "build:server": "tsc -p server",
     "build": "npm run build:client",
     "start": "node server/dist/server/server.js"
