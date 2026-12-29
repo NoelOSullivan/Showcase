@@ -1,73 +1,55 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { extname, join, normalize, resolve } from 'node:path';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import type { AccountPlan, PlayerKind, UserRole } from '../shared/huddle-contracts';
 import { handleAuthRoutes } from './authRoutes';
 import { createMySqlPoolFromEnv, RepositoryError, UserRepository } from './db/userRepository';
+import { canCreateHuddleWithVisibility, canJoinHuddle } from './huddleAccess';
+import {
+  HuddleStore,
+  normalizeAlias,
+  normalizeHuddleCode,
+  normalizeHuddleName,
+  normalizeKind,
+  normalizeUserId,
+  normalizeVisibility,
+  toHuddleSummary,
+} from './huddleStore';
 
-// Load local .env if present (Node 20.12+ / 22 / 24); hPanel env vars already populate process.env.
-const envPath = resolve(process.cwd(), '.env');
-if (existsSync(envPath) && typeof process.loadEnvFile === 'function') {
-  process.loadEnvFile(envPath);
+interface StoredAccount {
+  id: number;
+  username: string;
+  displayAlias: string;
+  passwordHash: string;
+  role: UserRole;
+  plan: AccountPlan;
 }
 
-const PORT = Number(process.env.PORT || 8080);
-const HOST = process.env.HOST || '0.0.0.0';
-
-// Adjust if your Angular build outputs to dist/client instead of dist/client/browser.
-const angularDistDir = resolve(
-  process.cwd(),
-  process.env.ANGULAR_DIST_DIR || 'client/dist/client/browser'
-);
-
-interface EventSessionRecord {
-  code: string;
-  title: string;
-  organizerAlias: string;
-  active: boolean;
+interface ClientSessionMeta {
+  ws: WebSocket;
+  alias?: string;
+  kind?: PlayerKind;
+  userId?: number;
+  role?: UserRole;
+  plan?: AccountPlan;
 }
 
-interface RoomSummary {
-  roomId: string;
-  code: string;
-  gameName: string;
-  hostAlias: string;
-  status: 'waiting' | 'active';
-  playerCount: number;
-  maxPlayers: number;
-  isCorporate: boolean;
-  eventCode?: string;
+interface WsIncomingMessage {
+  type?: string;
+  alias?: unknown;
+  kind?: unknown;
+  userId?: unknown;
+  role?: unknown;
+  plan?: unknown;
+  code?: unknown;
+  name?: unknown;
+  visibility?: unknown;
 }
 
-// In-memory Teamcraft™ event codes and live rooms for immediate validation and oversight.
-const activeAliases = new Set<string>();
-const eventSessions = new Map<string, EventSessionRecord>([
-  [
-    'TC-DEMO-2026',
-    {
-      code: 'TC-DEMO-2026',
-      title: 'Teamcraft™ Workshop Demo',
-      organizerAlias: 'Facilitator',
-      active: true,
-    },
-  ],
-]);
-
-const rooms = new Map<string, RoomSummary>([
-  [
-    'TC-DEMO-2026',
-    {
-      roomId: 'room-tc-demo',
-      code: 'TC-DEMO-2026',
-      gameName: 'Signal Relay',
-      hostAlias: 'Facilitator',
-      status: 'active',
-      playerCount: 6,
-      maxPlayers: 12,
-      isCorporate: true,
-      eventCode: 'TC-DEMO-2026',
-    },
-  ],
-]);
+const PORT = Number(process.env['PORT'] ?? 3000);
+const MAX_BODY_BYTES = 100_000;
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -82,175 +64,662 @@ const MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
-  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
 };
 
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(payload));
-}
-
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (!raw) {
-    return {};
-  }
-  return JSON.parse(raw) as Record<string, unknown>;
-}
-
-function serveFile(res: ServerResponse, filePath: string): void {
-  const ext = extname(filePath).toLowerCase();
-  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  const stat = statSync(filePath);
-
-  res.writeHead(200, {
-    'Content-Type': contentType,
-    'Content-Length': stat.size,
-    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400',
-  });
-
-  createReadStream(filePath).pipe(res);
-}
-
-function resolveAngularAsset(urlPathname: string): string | null {
-  const safeRelative = normalize(urlPathname)
-    .replace(/^(\.\.[/\\])+/, '')
-    .replace(/^[/\\]+/, '');
-  const candidate = resolve(angularDistDir, safeRelative);
-
-  if (!candidate.startsWith(angularDistDir)) {
+function resolveClientDistDir(): string | null {
+  const repoRoot = path.resolve(__dirname, '../../..');
+  const clientDistRoot = path.join(repoRoot, 'client', 'dist');
+  if (!fs.existsSync(clientDistRoot)) {
     return null;
   }
 
-  if (existsSync(candidate) && statSync(candidate).isFile()) {
-    return candidate;
+  const candidates: string[] = [];
+  for (const entry of fs.readdirSync(clientDistRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const projectDir = path.join(clientDistRoot, entry.name);
+    candidates.push(path.join(projectDir, 'browser'));
+    candidates.push(projectDir);
   }
 
-  const indexHtml = join(angularDistDir, 'index.html');
-  if (existsSync(indexHtml) && statSync(indexHtml).isFile()) {
-    return indexHtml;
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
   }
 
   return null;
 }
 
-async function start(): Promise<void> {
-  const pool = createMySqlPoolFromEnv();
-  const userRepo = new UserRepository(pool);
+const clientDistDir = resolveClientDistDir();
 
-  await userRepo.ensureSchema();
-  const seededSuperAdmin = await userRepo.seedSuperAdminFromEnv();
-  if (seededSuperAdmin) {
-    console.log(`SuperAdmin ready: ${seededSuperAdmin.username}`);
+function tryServeStaticFile(reqPath: string, res: http.ServerResponse): boolean {
+  if (!clientDistDir) {
+    return false;
   }
 
-  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    const method = req.method || 'GET';
-    const rawUrl = req.url || '/';
-    const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-    const pathname = parsedUrl.pathname;
+  let decodedPath = '';
+  try {
+    decodedPath = decodeURIComponent(reqPath);
+  } catch {
+    return false;
+  }
 
+  const safeRelPath = decodedPath.replace(/^\/+/, '');
+  const resolvedRoot = path.resolve(clientDistDir);
+  const candidatePath = path.resolve(resolvedRoot, safeRelPath);
+
+  if (!candidatePath.startsWith(resolvedRoot + path.sep) && candidatePath !== resolvedRoot) {
+    return false;
+  }
+
+  let fileToServe = '';
+  if (safeRelPath === '' && fs.existsSync(path.join(resolvedRoot, 'index.html'))) {
+    fileToServe = path.join(resolvedRoot, 'index.html');
+  } else if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
+    fileToServe = candidatePath;
+  } else if (!path.extname(safeRelPath)) {
+    const indexHtml = path.join(resolvedRoot, 'index.html');
+    if (fs.existsSync(indexHtml)) {
+      fileToServe = indexHtml;
+    }
+  }
+
+  if (!fileToServe) {
+    return false;
+  }
+
+  const ext = path.extname(fileToServe).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+  });
+  if (res.req?.method === 'HEAD') {
+    res.end();
+  } else {
+    fs.createReadStream(fileToServe).pipe(res);
+  }
+  return true;
+}
+
+function normalizeRole(raw: unknown): UserRole {
+  if (raw === 'admin' || raw === 'superAdmin' || raw === 'player') {
+    return raw;
+  }
+  return 'player';
+}
+
+function normalizePlan(raw: unknown): AccountPlan {
+  return raw === 'teamcraft' ? 'teamcraft' : 'tier1';
+}
+
+const store = new HuddleStore<WebSocket>();
+const clientMeta = new Map<WebSocket, ClientSessionMeta>();
+const accountsByUsername = new Map<string, StoredAccount>();
+const accountsById = new Map<number, StoredAccount>();
+
+const useMySql = Boolean(process.env['MYSQL_HOST'] || process.env['MYSQL_DATABASE']);
+const userRepo = useMySql ? new UserRepository(createMySqlPoolFromEnv()) : null;
+
+let nextAccountId = 1;
+
+const ACTIVE_EVENT_CODES = new Set<string>(['HUDDLE2026', 'HEXBOX-VIP', 'TEAMCRAFT']);
+
+function hashPassword(password: string): string {
+  return crypto.createHash('sha256').update(password).digest('hex');
+}
+
+function getReservedAccountUsernames(): Set<string> {
+  return new Set(accountsByUsername.keys());
+}
+
+function seedInitialData(): void {
+  const hostAccount: StoredAccount = {
+    id: nextAccountId++,
+    username: 'hostone',
+    displayAlias: 'HostOne',
+    passwordHash: hashPassword('huddle123'),
+    role: 'player',
+    plan: 'teamcraft',
+  };
+  accountsByUsername.set(hostAccount.username, hostAccount);
+  accountsById.set(hostAccount.id, hostAccount);
+
+  store.createHuddle({
+    code: 'TC-DEMO-2026',
+    name: 'Huddle Warmup',
+    visibility: 'public',
+    alias: 'HostOne',
+    kind: 'known',
+    userId: hostAccount.id,
+  });
+  const demo = store.huddles.get('TC-DEMO-2026');
+  if (demo && demo.players[0]) {
+    demo.players[0].connected = false;
+  }
+}
+
+function sendJson(ws: WebSocket, payload: unknown): void {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function sendError(ws: WebSocket, message: string): void {
+  sendJson(ws, { type: 'error', message });
+}
+
+function broadcastLobby(payload: unknown): void {
+  for (const [ws] of clientMeta) {
+    sendJson(ws, payload);
+  }
+}
+
+function broadcastHuddleList(): void {
+  broadcastLobby({ type: 'huddles:list', huddles: store.toPublicHuddleList() });
+}
+
+function broadcastToHuddle(huddleCode: string, payload: unknown): void {
+  const huddle = store.huddles.get(huddleCode);
+  if (!huddle) {
+    return;
+  }
+
+  const memberKeys = new Set<string>();
+  for (const player of huddle.players) {
+    if (player.kind === 'known' && typeof player.userId === 'number') {
+      memberKeys.add(`known:${player.userId}`);
+    } else {
+      memberKeys.add(`guest:${player.alias.trim().toLowerCase()}`);
+    }
+  }
+
+  for (const [ws, meta] of clientMeta) {
+    const metaKey =
+      meta.kind === 'known' && typeof meta.userId === 'number'
+        ? `known:${meta.userId}`
+        : meta.alias
+          ? `guest:${meta.alias.trim().toLowerCase()}`
+          : '';
+    if (metaKey && memberKeys.has(metaKey)) {
+      sendJson(ws, payload);
+    }
+  }
+}
+
+function releaseClientSession(ws: WebSocket): void {
+  const meta = clientMeta.get(ws);
+  if (!meta) {
+    return;
+  }
+
+  store.releaseSession(ws, meta);
+
+  if (meta.alias) {
+    const { leftHuddleCode, updatedHuddle, closedHuddleCode } = store.removePlayer(
+      meta.alias,
+      meta.kind ?? 'guest',
+      meta.userId
+    );
+
+    if (closedHuddleCode) {
+      broadcastLobby({
+        type: 'huddle:closed',
+        code: closedHuddleCode,
+        message: `Huddle ${closedHuddleCode} closed because all players left.`,
+      });
+      broadcastHuddleList();
+    } else if (updatedHuddle) {
+      broadcastToHuddle(updatedHuddle.code, {
+        type: 'huddle:updated',
+        huddle: toHuddleSummary(updatedHuddle),
+      });
+      if (updatedHuddle.visibility === 'public') {
+        broadcastHuddleList();
+      }
+    } else if (leftHuddleCode) {
+      broadcastHuddleList();
+    }
+  }
+
+  clientMeta.delete(ws);
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let bytes = 0;
+    const chunks: Buffer[] = [];
+
+    req.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > MAX_BODY_BYTES) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          resolve(parsed as Record<string, unknown>);
+        } else {
+          reject(new Error('INVALID_JSON'));
+        }
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+
+    req.on('error', (err) => reject(err));
+  });
+}
+
+function sendHttpJson(res: http.ServerResponse, statusCode: number, body: unknown): void {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  });
+  res.end(JSON.stringify(body));
+}
+
+const server = http.createServer(async (req, res) => {
+  if (!req.url) {
+    sendHttpJson(res, 400, { error: 'Missing URL.' });
+    return;
+  }
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    });
+    res.end();
+    return;
+  }
+
+  const urlObj = new URL(req.url, `http://${req.headers.host ?? `localhost:${PORT}`}`);
+
+  if (userRepo && (await handleAuthRoutes(req, res, userRepo, urlObj.pathname))) {
+    return;
+  }
+
+  if (req.method === 'GET' && urlObj.pathname === '/check-alias') {
+    const candidate = normalizeAlias(urlObj.searchParams.get('alias'));
+    if (!candidate) {
+      sendHttpJson(res, 400, { available: false, error: 'Please enter a pseudo.' });
+      return;
+    }
+
+    if (store.isGuestAliasInUse(candidate, getReservedAccountUsernames())) {
+      sendHttpJson(res, 200, {
+        available: false,
+        alias: candidate,
+        error: 'That pseudo is already in use.',
+      });
+      return;
+    }
+
+    sendHttpJson(res, 200, { available: true, alias: candidate });
+    return;
+  }
+
+  if (!userRepo && req.method === 'POST' && urlObj.pathname === '/auth/register') {
     try {
-      // 1. Open pseudo availability check
-      if (method === 'GET' && pathname === '/check-alias') {
-        const alias = (parsedUrl.searchParams.get('alias') || '').trim().slice(0, 24);
-        if (!alias) {
-          sendJson(res, 400, { available: false, error: 'Pseudo is required.' });
-          return;
-        }
-        const normalized = alias.toLowerCase();
-        if (activeAliases.has(normalized)) {
-          sendJson(res, 409, { available: false, error: 'That pseudo is already in use.' });
-          return;
-        }
-        sendJson(res, 200, { available: true, alias });
+      const body = await readJsonBody(req);
+      const username = String(body['username'] ?? '').trim().toLowerCase();
+      const password = String(body['password'] ?? '');
+      const displayAlias =
+        normalizeAlias(body['displayAlias']) || String(body['username'] ?? '').trim().slice(0, 24);
+
+      if (!username || !password) {
+        sendHttpJson(res, 400, { ok: false, error: 'Username and password are required.' });
+        return;
+      }
+      if (password.length < 6) {
+        sendHttpJson(res, 400, { ok: false, error: 'Password must be at least 6 characters.' });
+        return;
+      }
+      if (accountsByUsername.has(username)) {
+        sendHttpJson(res, 409, { ok: false, error: 'That username is already registered.' });
         return;
       }
 
-      // 2. Teamcraft™ event code validation
-      if (method === 'POST' && pathname === '/events/validate') {
-        const body = await readJsonBody(req);
-        const code = String(body.code ?? '').trim().toUpperCase();
-        const participantName = String(body.participantName ?? '').trim().slice(0, 24);
+      const account: StoredAccount = {
+        id: nextAccountId++,
+        username,
+        displayAlias,
+        passwordHash: hashPassword(password),
+        role: 'player',
+        plan: 'tier1',
+      };
+      accountsByUsername.set(username, account);
+      accountsById.set(account.id, account);
 
-        const eventSession = eventSessions.get(code);
-        if (!eventSession || !eventSession.active) {
-          sendJson(res, 404, {
-            valid: false,
-            error: 'Teamcraft™ event code not found or inactive.',
-          });
-          return;
-        }
+      sendHttpJson(res, 201, {
+        ok: true,
+        user: {
+          id: account.id,
+          username: account.username,
+          displayAlias: account.displayAlias,
+          role: account.role,
+          plan: account.plan,
+        },
+      });
+    } catch (err) {
+      if (err instanceof RepositoryError) {
+        sendHttpJson(res, err.statusCode, { ok: false, error: err.message });
+        return;
+      }
+      const msg =
+        err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE'
+          ? 'Request body too large.'
+          : 'Invalid request payload.';
+      sendHttpJson(res, 400, { ok: false, error: msg });
+    }
+    return;
+  }
 
-        sendJson(res, 200, {
-          valid: true,
-          code: eventSession.code,
-          title: eventSession.title,
-          alias: participantName || `Guest-${code.slice(0, 6)}`,
+  if (!userRepo && req.method === 'POST' && urlObj.pathname === '/auth/login') {
+    try {
+      const body = await readJsonBody(req);
+      const username = String(body['username'] ?? '').trim().toLowerCase();
+      const password = String(body['password'] ?? '');
+
+      const account = accountsByUsername.get(username);
+      if (!account || account.passwordHash !== hashPassword(password)) {
+        sendHttpJson(res, 401, { ok: false, error: 'Invalid username or password.' });
+        return;
+      }
+
+      const existingSocket = store.activeKnownUsers.get(account.id);
+      if (existingSocket && existingSocket.readyState === WebSocket.OPEN) {
+        sendHttpJson(res, 409, {
+          ok: false,
+          error: 'This account is already active in another session.',
         });
         return;
       }
 
-      // 3. SuperAdmin oversight feed for ongoing Teamcraft™ games
-      if (method === 'GET' && pathname === '/admin/corporate-rooms') {
-        const userId = Number(parsedUrl.searchParams.get('userId') || 0);
-        const requester = userId > 0 ? await userRepo.findById(userId) : null;
-        if (!requester || requester.role !== 'superAdmin') {
-          sendJson(res, 403, { ok: false, error: 'SuperAdmin access required.' });
+      sendHttpJson(res, 200, {
+        ok: true,
+        user: {
+          id: account.id,
+          username: account.username,
+          displayAlias: account.displayAlias,
+          role: account.role,
+          plan: account.plan,
+        },
+      });
+    } catch {
+      sendHttpJson(res, 400, { ok: false, error: 'Invalid login payload.' });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && urlObj.pathname === '/events/validate') {
+    try {
+      const body = await readJsonBody(req);
+      const code = String(body['code'] ?? '').trim().toUpperCase();
+      const participantName = normalizeAlias(body['participantName']);
+
+      if (!code || !ACTIVE_EVENT_CODES.has(code)) {
+        sendHttpJson(res, 404, { valid: false, error: 'Event code not found or inactive.' });
+        return;
+      }
+
+      const alias = participantName || `Guest-${code.slice(0, 6)}`;
+      sendHttpJson(res, 200, { valid: true, alias });
+    } catch {
+      sendHttpJson(res, 400, { valid: false, error: 'Invalid event code request.' });
+    }
+    return;
+  }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && tryServeStaticFile(urlObj.pathname, res)) {
+    return;
+  }
+
+  sendHttpJson(res, 404, { error: 'Not found.' });
+});
+
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+wss.on('connection', (ws: WebSocket) => {
+  clientMeta.set(ws, { ws });
+
+  ws.on('message', (rawData: RawData) => {
+    let payload: WsIncomingMessage;
+    try {
+      payload = JSON.parse(String(rawData)) as WsIncomingMessage;
+    } catch {
+      sendError(ws, 'Malformed JSON message.');
+      return;
+    }
+
+    const type = typeof payload.type === 'string' ? payload.type : '';
+    const alias = normalizeAlias(payload.alias);
+    const kind = normalizeKind(payload.kind);
+    const userId = normalizeUserId(payload.userId);
+    const role = normalizeRole(payload.role);
+    const plan = normalizePlan(payload.plan);
+    const prevMeta = clientMeta.get(ws);
+
+    switch (type) {
+      case 'session:register': {
+        const bound = store.bindSession(
+          ws,
+          { alias, kind, userId },
+          prevMeta,
+          getReservedAccountUsernames()
+        );
+        if (!bound.ok) {
+          sendError(ws, bound.error ?? 'Unable to register session.');
           return;
         }
 
-        const corporateRooms = Array.from(rooms.values()).filter((room) => room.isCorporate);
-        sendJson(res, 200, { ok: true, rooms: corporateRooms });
-        return;
+        clientMeta.set(ws, {
+          ws,
+          alias,
+          kind,
+          ...(kind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
+        });
+        sendJson(ws, { type: 'huddles:list', huddles: store.toPublicHuddleList() });
+        break;
       }
 
-      // 4. MySQL auth routes (/auth/register, /auth/login)
-      const handledAuth = await handleAuthRoutes(req, res, userRepo, pathname);
-      if (handledAuth) {
-        return;
+      case 'huddle:create': {
+        if (!alias) {
+          sendError(ws, 'Missing display name.');
+          return;
+        }
+
+        const visibility = normalizeVisibility(payload.visibility);
+        const access = canCreateHuddleWithVisibility({ kind, role, plan }, visibility);
+        if (!access.allowed) {
+          sendError(
+            ws,
+            access.reason ?? 'You do not have permission to create this huddle.'
+          );
+          return;
+        }
+
+        const created = store.createHuddle({
+          alias,
+          kind,
+          userId,
+          visibility,
+          name: normalizeHuddleName(payload.name),
+        });
+        if (!created.ok) {
+          sendError(ws, created.error);
+          return;
+        }
+
+        const bound = store.bindSession(
+          ws,
+          { alias, kind, userId },
+          prevMeta,
+          getReservedAccountUsernames()
+        );
+        if (!bound.ok) {
+          store.huddles.delete(created.huddle.code);
+          sendError(ws, bound.error ?? 'Unable to bind session.');
+          return;
+        }
+
+        clientMeta.set(ws, {
+          ws,
+          alias,
+          kind,
+          ...(kind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
+        });
+
+        const summary = toHuddleSummary(created.huddle);
+        sendJson(ws, { type: 'huddle:joined', huddle: summary });
+        broadcastToHuddle(created.huddle.code, { type: 'huddle:updated', huddle: summary });
+        if (created.huddle.visibility === 'public') {
+          broadcastHuddleList();
+        }
+        break;
       }
 
-      // 5. Static Angular files & SPA fallback
-      if (method === 'GET' || method === 'HEAD') {
-        const assetPath = resolveAngularAsset(pathname);
-        if (assetPath) {
-          if (method === 'HEAD') {
-            const ext = extname(assetPath).toLowerCase();
-            res.writeHead(200, {
-              'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-              'Content-Length': statSync(assetPath).size,
-            });
-            res.end();
-            return;
+      case 'huddle:join': {
+        const targetCode = normalizeHuddleCode(payload.code);
+        if (!targetCode || !alias) {
+          sendError(ws, 'Huddle code and display name are required.');
+          return;
+        }
+
+        const targetHuddle = store.huddles.get(targetCode);
+        if (!targetHuddle) {
+          sendError(ws, `Huddle ${targetCode} was not found.`);
+          return;
+        }
+
+        const joinAccess = canJoinHuddle({ kind, role, plan }, targetHuddle);
+        if (!joinAccess.allowed) {
+          sendError(ws, joinAccess.reason ?? 'You cannot join this huddle.');
+          return;
+        }
+
+        const bound = store.bindSession(
+          ws,
+          { alias, kind, userId },
+          prevMeta,
+          getReservedAccountUsernames()
+        );
+        if (!bound.ok) {
+          sendError(ws, bound.error ?? 'Unable to bind session.');
+          return;
+        }
+
+        const joined = store.joinHuddle({ code: targetCode, alias, kind, userId });
+        if (!joined.ok) {
+          sendError(ws, joined.error);
+          return;
+        }
+
+        clientMeta.set(ws, {
+          ws,
+          alias,
+          kind,
+          ...(kind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
+        });
+
+        const summary = toHuddleSummary(joined.huddle);
+        sendJson(ws, { type: 'huddle:joined', huddle: summary });
+        broadcastToHuddle(joined.huddle.code, { type: 'huddle:updated', huddle: summary });
+        if (joined.huddle.visibility === 'public') {
+          broadcastHuddleList();
+        }
+        break;
+      }
+
+      case 'huddle:leave': {
+        const targetCode = normalizeHuddleCode(payload.code);
+        const effectiveAlias = alias || prevMeta?.alias || '';
+        const effectiveKind = payload.kind ? kind : (prevMeta?.kind ?? 'guest');
+        const effectiveUserId = userId ?? prevMeta?.userId;
+
+        if (!effectiveAlias) {
+          return;
+        }
+
+        const { leftHuddleCode, updatedHuddle, closedHuddleCode } = store.removePlayer(
+          effectiveAlias,
+          effectiveKind,
+          effectiveUserId,
+          targetCode || undefined
+        );
+
+        sendJson(ws, { type: 'huddle:left', code: leftHuddleCode ?? targetCode });
+
+        if (closedHuddleCode) {
+          broadcastLobby({
+            type: 'huddle:closed',
+            code: closedHuddleCode,
+            message: `Huddle ${closedHuddleCode} closed because all players left.`,
+          });
+          broadcastHuddleList();
+        } else if (updatedHuddle) {
+          broadcastToHuddle(updatedHuddle.code, {
+            type: 'huddle:updated',
+            huddle: toHuddleSummary(updatedHuddle),
+          });
+          if (updatedHuddle.visibility === 'public') {
+            broadcastHuddleList();
           }
-          serveFile(res, assetPath);
-          return;
+        } else if (leftHuddleCode) {
+          broadcastHuddleList();
         }
+        break;
       }
 
-      sendJson(res, 404, { ok: false, error: 'Not found.' });
-    } catch (err) {
-      if (err instanceof RepositoryError) {
-        sendJson(res, err.statusCode, { ok: false, error: err.message, code: err.code });
-        return;
+      case 'session:logout': {
+        releaseClientSession(ws);
+        break;
       }
-      console.error('Unhandled server error:', err);
-      sendJson(res, 500, { ok: false, error: 'Internal server error.' });
+
+      default:
+        sendError(ws, `Unknown WebSocket message type: ${type || '(empty)'}`);
+        break;
     }
   });
 
-  server.listen(PORT, HOST, () => {
-    console.log(`SquadUp server listening on http://${HOST}:${PORT}`);
-    console.log(`Serving Angular bundle from: ${angularDistDir}`);
+  ws.on('close', () => {
+    releaseClientSession(ws);
+  });
+
+  ws.on('error', () => {
+    releaseClientSession(ws);
+  });
+});
+
+async function start(): Promise<void> {
+  if (userRepo) {
+    await userRepo.ensureSchema();
+    await userRepo.seedSuperAdminFromEnv();
+  }
+  seedInitialData();
+
+  server.listen(PORT, () => {
+    const staticStatus = clientDistDir
+      ? `serving ${clientDistDir}`
+      : 'no client build found (API + WS only)';
+    console.log(`[Huddle] Server listening on http://localhost:${PORT} (WS at /ws, ${staticStatus})`);
   });
 }
 
-start().catch((err: unknown) => {
-  console.error('Failed to start SquadUp server:', err);
-  process.exit(1);
-});
+void start();

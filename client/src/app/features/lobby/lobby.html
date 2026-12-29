@@ -1,0 +1,198 @@
+<div class="lobby-shell">
+  <header class="lobby-header">
+    <div class="brand-row">
+      <h1>HexHuddle</h1>
+      <span class="brand-by">by</span>
+      <img class="brand-logo" src="/assets/hexbox-logo.png" alt="Hexbox" />
+    </div>
+
+    <div class="identity-bar">
+      <span class="identity-name">{{ currentAlias() }}</span>
+      <span
+        class="badge"
+        [class.badge-account]="currentKind() === 'known'"
+        [class.badge-guest]="currentKind() === 'guest'"
+      >
+        {{ currentKind() === 'known' ? 'Account' : 'Guest' }}
+      </span>
+      <button type="button" class="secondary-btn compact-btn" (click)="leaveOrLogout()">
+        Leave
+      </button>
+    </div>
+  </header>
+
+  @if (errorMessage()) {
+    <p class="error-text" role="alert">{{ errorMessage() }}</p>
+  }
+
+  <div class="lobby-grid">
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Public Huddles</h2>
+      </div>
+
+      <div class="huddle-controls">
+        <input
+          type="text"
+          maxlength="40"
+          placeholder="Optional huddle label..."
+          [value]="huddleNameInput()"
+          [disabled]="busy() || isInHuddle()"
+          (input)="huddleNameInput.set($any($event.target).value)"
+        />
+        <button
+          type="button"
+          class="primary-btn compact-btn"
+          [disabled]="busy() || isInHuddle()"
+          (click)="createHuddle('public')"
+        >
+          Create Public
+        </button>
+        <button
+          type="button"
+          class="secondary-btn compact-btn"
+          [disabled]="busy() || isInHuddle()"
+          (click)="createHuddle('private')"
+        >
+          Create Private
+        </button>
+      </div>
+
+      <form class="join-code-row" (ngSubmit)="submitJoinByCode()">
+        <input
+          type="text"
+          maxlength="16"
+          placeholder="Private huddle code..."
+          [value]="joinCodeInput()"
+          [disabled]="busy() || isInHuddle()"
+          (input)="joinCodeInput.set($any($event.target).value.toUpperCase())"
+        />
+        <button
+          type="submit"
+          class="secondary-btn compact-btn"
+          [disabled]="busy() || isInHuddle()"
+        >
+          Join by Code
+        </button>
+      </form>
+
+      @if (huddles().length === 0) {
+        <p class="empty-state">No public huddles open yet. Create one or join a private huddle by code.</p>
+      } @else {
+        <ul class="huddle-list">
+          @for (huddle of huddles(); track huddle.code) {
+            <li class="huddle-card" [class.active-huddle]="activeHuddle()?.code === huddle.code">
+              <div class="huddle-top">
+                <span class="huddle-code">{{ huddle.code }}</span>
+                <span
+                  class="badge"
+                  [class.badge-waiting]="huddle.status === 'waiting'"
+                  [class.badge-active]="huddle.status === 'active'"
+                >
+                  {{ huddle.status }}
+                </span>
+              </div>
+
+              <div class="huddle-meta">
+                <span>
+                  @if (huddle.name) {
+                    <strong>{{ huddle.name }}</strong> ·
+                  }
+                  Host: <strong>{{ huddle.hostAlias }}</strong>
+                </span>
+                <span>{{ huddle.players.length }} in huddle</span>
+              </div>
+
+              <div class="huddle-actions">
+                @if (activeHuddle()?.code === huddle.code) {
+                  <button
+                    type="button"
+                    class="secondary-btn compact-btn"
+                    [disabled]="busy()"
+                    (click)="leaveHuddle(huddle.code)"
+                  >
+                    Leave Huddle
+                  </button>
+                } @else {
+                  <button
+                    type="button"
+                    class="primary-btn compact-btn"
+                    [disabled]="busy() || isInHuddle()"
+                    (click)="joinHuddle(huddle.code)"
+                  >
+                    {{ isInHuddle() ? 'In Another Huddle' : 'Join' }}
+                  </button>
+                }
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Current Huddle</h2>
+        @if (activeHuddle(); as huddle) {
+          <span class="badge" [class.badge-guest]="huddle.visibility === 'private'" [class.badge-account]="huddle.visibility === 'public'">
+            {{ huddle.visibility }}
+          </span>
+        }
+      </div>
+
+      @if (activeHuddle(); as huddle) {
+        <div class="huddle-card active-huddle">
+          <div class="huddle-top">
+            <span class="huddle-code">{{ huddle.code }}</span>
+            <button
+              type="button"
+              class="secondary-btn compact-btn"
+              [disabled]="busy()"
+              (click)="leaveHuddle(huddle.code)"
+            >
+              Leave Huddle
+            </button>
+          </div>
+          <div class="huddle-meta">
+            <span>
+              @if (huddle.name) {
+                <strong>{{ huddle.name }}</strong> ·
+              }
+              Host: <strong>{{ huddle.hostAlias }}</strong>
+            </span>
+          </div>
+        </div>
+
+        <ul class="player-list">
+          @for (player of huddle.players; track player.alias + ':' + player.kind) {
+            <li class="player-row">
+              <div class="player-identity">
+                <span
+                  class="status-dot"
+                  [class.online]="player.connected"
+                  [class.offline]="!player.connected"
+                ></span>
+                <span class="player-alias">{{ player.alias }}</span>
+                <span
+                  class="badge"
+                  [class.badge-account]="player.kind === 'known'"
+                  [class.badge-guest]="player.kind === 'guest'"
+                >
+                  {{ player.kind === 'known' ? 'Account' : 'Guest' }}
+                </span>
+                @if (player.isHost) {
+                  <span class="badge badge-host">Host</span>
+                }
+              </div>
+              <span class="player-state">{{ player.connected ? 'Online' : 'Offline' }}</span>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="empty-state">
+          You aren't in a huddle yet. Create a public or private huddle, pick a public huddle, or enter a private code.
+        </p>
+      }
+    </section>
+  </div>
+</div>

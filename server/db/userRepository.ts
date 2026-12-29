@@ -2,12 +2,14 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createPool, type Pool, type RowDataPacket } from 'mysql2/promise';
 
 export type UserRole = 'player' | 'admin' | 'superAdmin';
+export type AccountPlan = 'tier1' | 'teamcraft';
 
 export interface UserRecord {
   id: number;
   username: string;
   displayAlias: string;
   role: UserRole;
+  plan: AccountPlan;
   createdAt: Date;
 }
 
@@ -17,6 +19,7 @@ interface UserRow extends RowDataPacket {
   display_alias: string;
   password_hash: string;
   role: UserRole;
+  plan: AccountPlan;
   created_at: Date;
 }
 
@@ -42,7 +45,7 @@ export function createMySqlPoolFromEnv(): Pool {
     port: Number(process.env.MYSQL_PORT || 3306),
     user: process.env.MYSQL_USER || 'root',
     password: process.env.MYSQL_PASSWORD || '',
-    database: process.env.MYSQL_DATABASE || 'squadup',
+    database: process.env.MYSQL_DATABASE || 'huddle',
     waitForConnections: true,
     connectionLimit: Number(process.env.MYSQL_POOL_LIMIT || 10),
     queueLimit: 0,
@@ -85,12 +88,13 @@ function mapUserRow(row: UserRow): UserRecord {
     username: row.username,
     displayAlias: row.display_alias,
     role: row.role,
+    plan: row.plan,
     createdAt: row.created_at,
   };
 }
 
 export class UserRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool) { }
 
   async ensureSchema(): Promise<void> {
     await this.pool.execute(`
@@ -100,6 +104,7 @@ export class UserRepository {
         display_alias VARCHAR(24) NOT NULL,
         password_hash VARCHAR(255) NOT NULL,
         role ENUM('player', 'admin', 'superAdmin') NOT NULL DEFAULT 'player',
+        plan ENUM('tier1', 'teamcraft') NOT NULL DEFAULT 'tier1',
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (id),
         UNIQUE KEY uq_users_username (username)
@@ -113,7 +118,7 @@ export class UserRepository {
     const rawAlias = process.env.SUPERADMIN_ALIAS;
 
     const [existing] = await this.pool.execute<UserRow[]>(
-      `SELECT id, username, display_alias, password_hash, role, created_at
+      `SELECT id, username, display_alias, password_hash, role, plan, created_at
        FROM users
        WHERE role = 'superAdmin'
        LIMIT 1`
@@ -132,16 +137,17 @@ export class UserRepository {
     const passwordHash = hashPassword(rawPass);
 
     await this.pool.execute(
-      `INSERT INTO users (username, display_alias, password_hash, role)
-       VALUES (?, ?, ?, 'superAdmin')
+      `INSERT INTO users (username, display_alias, password_hash, role, plan)
+       VALUES (?, ?, ?, 'superAdmin', 'teamcraft')
        ON DUPLICATE KEY UPDATE
          role = 'superAdmin',
+         plan = 'teamcraft',
          password_hash = VALUES(password_hash)`,
       [username, displayAlias, passwordHash]
     );
 
     const [rows] = await this.pool.execute<UserRow[]>(
-      `SELECT id, username, display_alias, password_hash, role, created_at
+      `SELECT id, username, display_alias, password_hash, role, plan, created_at
        FROM users
        WHERE username = ?
        LIMIT 1`,
@@ -149,6 +155,49 @@ export class UserRepository {
     );
 
     return rows[0] ? mapUserRow(rows[0]) : null;
+  }
+
+  async seedTestAccountsIfMissing(): Promise<void> {
+    const accounts: Array<{
+      username: string;
+      displayAlias: string;
+      password: string;
+      role: UserRole;
+      plan: AccountPlan;
+    }> = [
+        {
+          username: process.env.SEED_TIER1_USERNAME || 'tier1_host',
+          displayAlias: 'Tier 1 Host',
+          password: process.env.SEED_TIER1_PASSWORD || 'Tier1Pass!',
+          role: 'player',
+          plan: 'tier1',
+        },
+        {
+          username: process.env.SEED_TEAMCRAFT_USERNAME || 'teamcraft_org',
+          displayAlias: 'Teamcraft Org',
+          password: process.env.SEED_TEAMCRAFT_PASSWORD || 'TeamcraftPass!',
+          role: 'admin',
+          plan: 'teamcraft',
+        },
+      ];
+
+    for (const acc of accounts) {
+      const username = normalizeUsername(acc.username);
+      const [existing] = await this.pool.execute<UserRow[]>(
+        `SELECT id FROM users WHERE username = ? LIMIT 1`,
+        [username]
+      );
+      if (existing.length > 0) {
+        continue;
+      }
+
+      const passwordHash = hashPassword(acc.password);
+      await this.pool.execute(
+        `INSERT INTO users (username, display_alias, password_hash, role, plan)
+         VALUES (?, ?, ?, ?, ?)`,
+        [username, sanitizeAlias(acc.displayAlias, username), passwordHash, acc.role, acc.plan]
+      );
+    }
   }
 
   async registerUser(input: {
@@ -180,8 +229,8 @@ export class UserRepository {
 
     try {
       const [result] = await this.pool.execute(
-        `INSERT INTO users (username, display_alias, password_hash, role)
-         VALUES (?, ?, ?, 'player')`,
+        `INSERT INTO users (username, display_alias, password_hash, role, plan)
+         VALUES (?, ?, ?, 'player', 'tier1')`,
         [username, displayAlias, passwordHash]
       );
 
@@ -207,7 +256,7 @@ export class UserRepository {
     }
 
     const [rows] = await this.pool.execute<UserRow[]>(
-      `SELECT id, username, display_alias, password_hash, role, created_at
+      `SELECT id, username, display_alias, password_hash, role, plan, created_at
        FROM users
        WHERE username = ?
        LIMIT 1`,
@@ -224,7 +273,7 @@ export class UserRepository {
 
   async findById(id: number): Promise<UserRecord | null> {
     const [rows] = await this.pool.execute<UserRow[]>(
-      `SELECT id, username, display_alias, password_hash, role, created_at
+      `SELECT id, username, display_alias, password_hash, role, plan, created_at
        FROM users
        WHERE id = ?
        LIMIT 1`,

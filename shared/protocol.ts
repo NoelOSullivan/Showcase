@@ -1,89 +1,187 @@
-export type PlayerStatus = 'lobby' | 'in-room' | 'in-game';
-export type RoomVisibility = 'public' | 'private';
-export type RoomState = 'waiting' | 'active';
+import type {
+    AccountPlan,
+    HuddleCapabilities,
+    HuddleStatus,
+    HuddleVisibility,
+    PlayerKind,
+    UserRole,
+} from './huddle-contracts';
+
+export type {
+    AccountPlan,
+    HuddleCapabilities,
+    HuddleStatus,
+    HuddleVisibility,
+    PlayerKind,
+    UserRole,
+};
+
+export type HuddleState = HuddleStatus;
+export type PlayerStatus = 'idle' | 'in-huddle' | 'in-game' | 'offline';
 
 export interface GameDefinition {
     id: string;
-    name: string;
+    title: string;
+    description?: string;
     minPlayers: number;
     maxPlayers: number;
+    supportsTeams?: boolean;
+}
+
+export interface HuddlePlayer {
+    alias: string;
+    kind: PlayerKind;
+    userId?: number;
+    role?: UserRole;
+    plan?: AccountPlan;
+    isHost: boolean;
+    connected: boolean;
+    ready: boolean;
+    status?: PlayerStatus;
+}
+
+export interface ActiveHuddle {
+    huddleId: string;
+    code: string;
+    name?: string;
+    gameId?: string;
+    visibility: HuddleVisibility;
+    state: HuddleState;
+    hostAlias: string;
+    players: HuddlePlayer[];
+}
+
+export interface OpenPublicHuddle {
+    huddleId: string;
+    code: string;
+    name?: string;
+    gameId?: string;
+    visibility: 'public';
+    state: HuddleState;
+    hostAlias: string;
+    playerCount: number;
+    maxPlayers?: number;
 }
 
 export interface LobbyUser {
     alias: string;
+    kind: PlayerKind;
+    userId?: number;
+    role?: UserRole;
+    plan?: AccountPlan;
     status: PlayerStatus;
-    gameId: string | null;
+    huddleCode?: string;
 }
 
-export interface OpenPublicRoom {
-    roomId: string;
-    gameId: string;
-    gameName: string;
-    hostAlias: string;
-    playerCount: number;
-    minPlayers: number;
-    maxPlayers: number;
-    players: string[];
-}
-
-export interface RoomPlayer {
-    alias: string;
-    ready: boolean;
-}
-
-export interface ActiveRoom {
-    roomId: string;
-    gameId: string;
-    gameName: string;
-    visibility: RoomVisibility;
-    hostAlias: string;
-    minPlayers: number;
-    maxPlayers: number;
-    state: RoomState;
-    players: RoomPlayer[];
-}
-
-export interface IncomingRoomInvite {
-    roomId: string;
-    gameId: string;
-    gameName: string;
+export interface IncomingHuddleInvite {
+    inviteId: string;
+    huddleId: string;
+    code: string;
+    huddleName?: string;
     fromAlias: string;
+    fromUserId?: number;
+    gameId?: string;
+    createdAt: number;
 }
 
-/** Client -> Server WebSocket messages */
 export type ClientMessage =
-    | { type: 'join'; alias: string }
-    | { type: 'create-room'; gameId: string; visibility: RoomVisibility }
-    | { type: 'join-room'; roomId: string }
-    | { type: 'invite-player'; targetAlias: string }
-    | { type: 'toggle-ready'; ready?: boolean }
-    | { type: 'launch-game' }
-    | { type: 'leave-room' }
-    | { type: 'leave' };
+    | {
+        type: 'session:register';
+        alias: string;
+        kind: PlayerKind;
+        userId?: number;
+        role?: UserRole;
+        plan?: AccountPlan;
+    }
+    | {
+        type: 'session:logout';
+        alias?: string;
+        kind?: PlayerKind;
+        userId?: number;
+    }
+    | {
+        type: 'huddle:create';
+        alias: string;
+        kind: PlayerKind;
+        userId?: number;
+        role?: UserRole;
+        plan?: AccountPlan;
+        visibility: HuddleVisibility;
+        name?: string;
+        gameId?: string;
+    }
+    | {
+        type: 'huddle:join';
+        code: string;
+        alias: string;
+        kind: PlayerKind;
+        userId?: number;
+        role?: UserRole;
+        plan?: AccountPlan;
+    }
+    | {
+        type: 'huddle:leave';
+        code: string;
+        alias?: string;
+        kind?: PlayerKind;
+        userId?: number;
+    }
+    | {
+        type: 'huddle:ready';
+        code: string;
+        ready: boolean;
+    }
+    | {
+        type: 'huddle:select-game';
+        code: string;
+        gameId: string;
+    }
+    | {
+        type: 'huddle:launch-game';
+        code: string;
+        gameId?: string;
+    }
+    | {
+        type: 'huddle:invite';
+        code: string;
+        targetAlias: string;
+        targetUserId?: number;
+    };
 
-/** Server -> Client WebSocket messages */
 export type ServerMessage =
-    | { type: 'alias-taken'; alias: string }
-    | { type: 'joined-lobby'; alias: string; games: GameDefinition[] }
     | {
-        type: 'lobby-state';
-        aliases: string[];
-        users: LobbyUser[];
-        count: number;
-        openRooms: OpenPublicRoom[];
+        type: 'huddles:list';
+        huddles: OpenPublicHuddle[];
     }
-    | { type: 'room-updated'; room: ActiveRoom }
     | {
-        type: 'room-invite';
-        roomId: string;
-        gameId: string;
-        gameName: string;
-        fromAlias: string;
+        type: 'huddle:joined';
+        huddle: ActiveHuddle;
     }
-    | { type: 'room-error'; message: string }
     | {
-        type: 'game-launched';
-        roomId: string;
+        type: 'huddle:updated';
+        huddle: ActiveHuddle;
+    }
+    | {
+        type: 'huddle:left';
+        code: string;
+    }
+    | {
+        type: 'huddle:closed';
+        code: string;
+        message?: string;
+    }
+    | {
+        type: 'huddle:invite';
+        invite: IncomingHuddleInvite;
+    }
+    | {
+        type: 'game:launched';
+        code: string;
+        huddleId: string;
         gameId: string;
-        players: string[];
+    }
+    | {
+        type: 'error';
+        message: string;
+        code?: string;
     };

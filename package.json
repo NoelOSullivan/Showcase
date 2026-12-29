@@ -1,21 +1,15 @@
 {
-  "name": "squadup",
+  "name": "hexhuddle",
   "version": "1.0.0",
   "private": true,
   "type": "commonjs",
-  "main": "server/dist/server.js",
+  "main": "server/dist/server/server.js",
   "scripts": {
     "postinstall": "npm --prefix client install --include=dev",
-    "build:client": "npm --prefix client install --include=dev && npm --prefix client run build && npm run build:server",
-    "build:server": "tsc -p server/tsconfig.json",
     "build": "npm run build:client && npm run build:server",
-    "start": "node server/dist/server.js"
-  },
-  "dependencies": {
-    "@types/node": "^26.6.11",
-    "@types/ws": "^8.18.0",
-    "mysql2": "^3.26.1",
-    "typescript": "^7.0.2",
-    "ws": "^8.18.0"
+    "build:client": "npm --prefix client run build",
+    "build:server": "tsc -p server/tsconfig.json",
+    "dev:client": "npm --prefix client run build -- --watch",
+    "dev:server": "tsc -p server/tsconfig.json && node server/dist/server/server.js"
   }
 }

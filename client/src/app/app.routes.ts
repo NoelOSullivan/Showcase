@@ -1,8 +1,8 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router, Routes } from '@angular/router';
 import { SessionService } from './core/session';
-import { Landing } from './features/landing/landing/landing';
-import { Lobby } from './features/lobby/lobby/lobby';
+import { Landing } from './features/landing/landing';
+import { Lobby } from './features/lobby/lobby';
 
 const requireAliasGuard: CanActivateFn = () => {
   const session = inject(SessionService);

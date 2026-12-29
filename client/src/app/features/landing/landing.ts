@@ -1,7 +1,7 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { SessionService } from '../../../core/session';
+import { AccountPlan, SessionService, UserRole } from '../../core/session';
 
 export type LandingMode = 'pseudo' | 'known' | 'event';
 
@@ -12,7 +12,8 @@ interface AuthApiResponse {
     id: string | number;
     username: string;
     displayAlias: string;
-    role?: 'player' | 'admin' | 'superAdmin';
+    role?: UserRole;
+    plan?: AccountPlan;
   };
 }
 
@@ -51,8 +52,11 @@ export class Landing implements OnInit {
   );
 
   ngOnInit(): void {
+    this.busy.set(false);
+    this.errorMessage.set('');
+
     if (this.session.isSignedIn()) {
-      void this.router.navigate(['/lobby']);
+      void this.goToLobby();
     }
   }
 
@@ -68,27 +72,46 @@ export class Landing implements OnInit {
     this.confirmPassword = '';
   }
 
+  private async goToLobby(extras?: Parameters<Router['navigate']>[1]): Promise<void> {
+    const navigated = extras
+      ? await this.router.navigate(['/lobby'], extras)
+      : await this.router.navigate(['/lobby']);
+
+    if (!navigated) {
+      console.warn('[Landing] Navigation to /lobby returned false. Check routes and guards.');
+      this.errorMessage.set('Could not open /lobby. Check route configuration or session guard.');
+    }
+  }
+
   async submitPseudo(): Promise<void> {
     const candidate = this.pseudo.trim().slice(0, 24);
     if (!candidate) {
-      this.errorMessage.set('Enter a pseudo to join waiting rooms.');
+      this.errorMessage.set('Enter a pseudo to join waiting huddles.');
       return;
     }
 
     this.busy.set(true);
     this.errorMessage.set('');
 
+    let check: Awaited<ReturnType<SessionService['checkAlias']>>;
     try {
-      const check = await this.session.checkAlias(candidate);
-      if (!check.available) {
-        this.errorMessage.set(check.error || 'That pseudo is already in use.');
-        return;
-      }
-
-      this.session.setAlias(check.alias || candidate);
-      await this.router.navigate(['/lobby']);
+      check = await this.session.checkAlias(candidate);
     } catch {
       this.errorMessage.set('Could not reach the server to validate your pseudo.');
+      this.busy.set(false);
+      return;
+    }
+
+    const isAvailable = Boolean(check.available);
+    if (!isAvailable) {
+      this.errorMessage.set(check.error || 'That pseudo is already in use.');
+      this.busy.set(false);
+      return;
+    }
+
+    try {
+      this.session.setAlias(check.alias || candidate);
+      await this.goToLobby();
     } finally {
       this.busy.set(false);
     }
@@ -145,8 +168,15 @@ export class Landing implements OnInit {
         return;
       }
 
-      this.session.setAlias(data.user.displayAlias || data.user.username);
-      await this.router.navigate(['/lobby']);
+      this.session.setSession({
+        alias: data.user.displayAlias || data.user.username,
+        track: 'known',
+        userId: data.user.id,
+        username: data.user.username,
+        role: data.user.role,
+        plan: data.user.plan ?? 'tier1',
+      });
+      await this.goToLobby();
     } catch {
       this.errorMessage.set('Authentication request failed. Check server connection.');
     } finally {
@@ -187,10 +217,12 @@ export class Landing implements OnInit {
       }
 
       const fallbackAlias = cleanName || `Guest-${cleanCode.slice(0, 6)}`;
-      this.session.setAlias(data.alias || fallbackAlias);
-      await this.router.navigate(['/lobby'], {
-        queryParams: { eventCode: cleanCode },
+      this.session.setSession({
+        alias: data.alias || fallbackAlias,
+        track: 'event',
+        eventCode: cleanCode,
       });
+      await this.goToLobby({ queryParams: { eventCode: cleanCode } });
     } catch {
       this.errorMessage.set('Could not verify event code right now.');
     } finally {
