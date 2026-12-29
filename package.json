@@ -11,6 +11,10 @@
     "start": "node server/dist/server/server.js"
   },
   "dependencies": {
-    "typescript": "^5.x.x"
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "mysql2": "^3.27.0",
+    "typescript": "^5.x.x",
+    "ws": "^8.23.4"
   }
 }
