@@ -1,16 +1,13 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "CommonJS",
-    "moduleResolution": "bundler",
-    "rootDir": "..",
+    "module": "node16",
+    "moduleResolution": "node16",
     "outDir": "./dist",
-    "strict": true,
+    "rootDir": "..",
     "esModuleInterop": true,
+    "strict": true,
     "skipLibCheck": true
   },
-  "include": [
-    "./**/*.ts",
-    "../shared/**/*.ts"
-  ]
+  "include": ["./**/*.ts", "../shared/**/*.ts"]
 }
