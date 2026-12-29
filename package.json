@@ -5,11 +5,9 @@
   "type": "commonjs",
   "main": "server/dist/server/server.js",
   "scripts": {
-    "postinstall": "npm --prefix client install --include=dev",
-    "build": "npm run build:client && npm run build:server",
     "build:client": "npm --prefix client run build",
-    "build:server": "tsc -p server/tsconfig.json",
-    "dev:client": "npm --prefix client run build -- --watch",
-    "dev:server": "tsc -p server/tsconfig.json && node server/dist/server/server.js"
+    "build:server": "tsc -p server",
+    "build": "npm run build:client && npm run build:server",
+    "start": "node server/dist/server/server.js"
   }
 }
