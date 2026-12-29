@@ -5,9 +5,12 @@
   "type": "commonjs",
   "main": "server/dist/server/server.js",
   "scripts": {
-    "build:client": "npm --prefix client run build",
+    "build:client": "npm --prefix client ci && npm --prefix client run build && npm run build:server",
     "build:server": "tsc -p server",
-    "build": "npm run build:client && npm run build:server",
+    "build": "npm run build:client",
     "start": "node server/dist/server/server.js"
+  },
+  "dependencies": {
+    "typescript": "^5.x.x"
   }
 }
