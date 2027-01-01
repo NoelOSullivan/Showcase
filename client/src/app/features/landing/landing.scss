@@ -12,6 +12,7 @@ $hh-purple: #6d39c5;    // Purple — deep accent, gradients & subtle fills
   min-width: 0;
   box-sizing: border-box;
   @include theme.huddle-host-canvas(1.5rem 1.25rem 2.5rem);
+  background: #000000;
   min-height: 100dvh;
 }
 
@@ -49,7 +50,7 @@ $hh-purple: #6d39c5;    // Purple — deep accent, gradients & subtle fills
 }
 
 .hero-emblem {
-  width: clamp(220px, 48vw, 440px);
+  width: clamp(300px, 48vw, 440px);
   height: auto;
   max-width: 100%;
   object-fit: contain;
@@ -723,24 +724,8 @@ $hh-purple: #6d39c5;    // Purple — deep accent, gradients & subtle fills
 }
 
 @media (max-width: 640px) {
-  :host {
-    padding: 1rem 0.75rem 2rem;
-  }
-
   .landing-shell {
-    gap: 1.1rem;
-  }
-
-  .hero-emblem {
-    width: min(240px, 68vw);
-  }
-
-  .brand-row {
-    margin-top: -28px;
-
-    h1 {
-      font-size: 1.7rem;
-    }
+    gap: 1.15rem;
   }
 
   .mode-tabs,
@@ -759,6 +744,6 @@ $hh-purple: #6d39c5;    // Purple — deep accent, gradients & subtle fills
   }
 
   .mode-panel-body {
-    padding: 1.15rem;
+    padding: 1.25rem;
   }
 }

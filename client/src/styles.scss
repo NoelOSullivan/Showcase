@@ -1,9 +1,12 @@
 /* You can add global styles to this file, and also import other style files */
 html,
 body {
-  background-color: #0c111e;
+  background-color: #000000;
+  color: #f1f5f9;
   margin: 0;
   padding: 0;
+  width: 100%;
+  overflow-x: clip;
   box-sizing: border-box;
 }
 
