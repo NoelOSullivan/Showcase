@@ -50,7 +50,7 @@ $hh-purple: #6d39c5;    // Purple — deep accent, gradients & subtle fills
 }
 
 .hero-emblem {
-  width: clamp(300px, 48vw, 440px);
+  width: clamp(200px, 52vw, 440px);
   height: auto;
   max-width: 100%;
   object-fit: contain;
@@ -724,8 +724,20 @@ $hh-purple: #6d39c5;    // Purple — deep accent, gradients & subtle fills
 }
 
 @media (max-width: 640px) {
+  :host {
+    padding: 1rem 0.75rem 2rem;
+  }
+
   .landing-shell {
-    gap: 1.15rem;
+    gap: 1.1rem;
+  }
+
+  .hero-emblem {
+    width: clamp(190px, 50vw, 280px);
+  }
+
+  .brand-row {
+    margin-top: -24px;
   }
 
   .mode-tabs,
@@ -736,14 +748,17 @@ $hh-purple: #6d39c5;    // Purple — deep accent, gradients & subtle fills
 
   .mode-tabs button,
   .mode-tabs .mode-tab {
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
+    flex-direction: column;
+    align-items: flex-start;
     text-align: left;
-    padding: 0.7rem 0.9rem;
+    padding: 0.75rem 0.85rem;
   }
 
   .mode-panel-body {
-    padding: 1.25rem;
+    padding: 1.1rem;
+  }
+
+  .step-gate {
+    padding: 0.75rem;
   }
 }
