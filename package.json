@@ -6,6 +6,7 @@
   "main": "server/dist/server/server.js",
   "scripts": {
     "build": "npm --prefix client install --no-audit --no-fund && npm --prefix client run build && npm run build:server",
+    "build:client": "npm run build",
     "build:server": "tsc -p server",
     "start": "node --env-file-if-exists=.env server/dist/server/server.js",
     "dev:server": "npm run build:server && npm start",
