@@ -1,0 +1,76 @@
+@use '../../../styles/huddle-theme' as theme;
+
+.plans-comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.plans-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+
+  h4 {
+    margin: 0 0 0.2rem;
+    font-size: 0.95rem;
+    color: theme.$text-bright;
+  }
+
+  p {
+    margin: 0;
+    font-size: 0.8rem;
+    color: theme.$text-muted;
+  }
+}
+
+.plans-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.65rem;
+}
+
+.plan-card {
+  border: 1px solid theme.$border-subtle;
+  background: theme.$surface-field;
+  border-radius: 8px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  color: theme.$text-primary;
+}
+
+.plan-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+
+  strong {
+    color: theme.$text-bright;
+  }
+
+  span {
+    color: theme.$accent-soft;
+    font-weight: 600;
+  }
+}
+
+.plan-summary {
+  margin: 0;
+  font-size: 0.8rem;
+  color: theme.$text-muted;
+}
+
+ul {
+  margin: 0;
+  padding-left: 1rem;
+  font-size: 0.78rem;
+  color: theme.$text-muted;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}

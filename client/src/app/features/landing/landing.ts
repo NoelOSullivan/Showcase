@@ -1,232 +1,249 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { AccountPlan, SessionService, UserRole } from '../../core/session';
+import { firstValueFrom } from 'rxjs';
+import { AuthService } from '../../core/services/auth';
+import { SessionService } from '../../core/session';
+import { PLAN_OFFERS, PlanTier, PlanOption } from './plans/plans';
+import { Plans } from './plans/plans';
 
 export type LandingMode = 'pseudo' | 'known' | 'event';
-
-interface AuthApiResponse {
-  ok?: boolean;
-  error?: string;
-  user?: {
-    id: string | number;
-    username: string;
-    displayAlias: string;
-    role?: UserRole;
-    plan?: AccountPlan;
-  };
-}
 
 @Component({
   selector: 'app-landing',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, Plans],
   templateUrl: './landing.html',
   styleUrl: './landing.scss',
 })
-export class Landing implements OnInit {
+export class Landing {
   private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
   protected readonly session = inject(SessionService);
-  private readonly baseUrl = '';
 
-  readonly mode = signal<LandingMode>('pseudo');
-  readonly creatingAccount = signal<boolean>(false);
-  readonly busy = signal<boolean>(false);
-  readonly errorMessage = signal<string>('');
+  protected readonly planOptions: readonly PlanOption[] = PLAN_OFFERS;
 
-  // Mode 1: Anonymous pseudo
-  pseudo = '';
+  protected readonly mode = signal<LandingMode>('pseudo');
+  protected readonly aboutOpen = signal(false);
+  protected readonly creatingAccount = signal(false);
+  protected readonly selectedPlan = signal<PlanTier | null>('free');
+  protected readonly planConfirmed = signal(false);
+  protected readonly showPlansPreview = signal(false);
+  protected readonly busy = signal(false);
+  protected readonly errorMessage = signal<string | null>(null);
 
-  // Mode 2: Known user sign-in & account creation
-  username = '';
-  password = '';
-  confirmPassword = '';
-  displayAlias = '';
+  protected pseudo = '';
+  protected username = '';
+  protected displayAlias = '';
+  protected password = '';
+  protected confirmPassword = '';
+  protected eventCode = '';
+  protected eventParticipantName = '';
 
-  // Mode 3: Admin / corporate event code
-  eventCode = '';
-  eventParticipantName = '';
-
-  readonly knownSubmitLabel = computed(() =>
-    this.creatingAccount() ? 'Create account & enter' : 'Sign in'
-  );
-
-  ngOnInit(): void {
-    this.busy.set(false);
-    this.errorMessage.set('');
-
-    if (this.session.isSignedIn()) {
-      void this.goToLobby();
+  protected readonly sessionPlanLabel = computed<string | null>(() => {
+    const rawPlan: unknown = this.session.plan();
+    if (typeof rawPlan !== 'string') {
+      return null;
     }
+    const trimmed = rawPlan.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  });
+
+  protected readonly selectedPlanOption = computed<PlanOption | undefined>(() => {
+    const planId = this.selectedPlan();
+    return this.planOptions.find((option) => option.id === planId);
+  });
+
+  protected readonly activeCreationStep = computed<'select' | 'form'>(() => {
+    if (!this.creatingAccount()) {
+      return 'form';
+    }
+    return this.planConfirmed() && this.selectedPlan() ? 'form' : 'select';
+  });
+
+  protected readonly knownSubmitLabel = computed<string>(() => {
+    if (!this.creatingAccount()) {
+      return 'Sign in';
+    }
+    const tierName = this.selectedPlanOption()?.label;
+    return tierName ? `Create ${tierName} account` : 'Create account';
+  });
+
+  protected toggleAbout(force?: boolean): void {
+    this.aboutOpen.update((current) => (typeof force === 'boolean' ? force : !current));
   }
 
-  selectMode(nextMode: LandingMode): void {
+  protected selectMode(nextMode: LandingMode): void {
     this.mode.set(nextMode);
-    this.errorMessage.set('');
-  }
-
-  toggleCreateAccount(showCreate: boolean): void {
-    this.creatingAccount.set(showCreate);
-    this.errorMessage.set('');
-    this.password = '';
-    this.confirmPassword = '';
-  }
-
-  private async goToLobby(extras?: Parameters<Router['navigate']>[1]): Promise<void> {
-    const navigated = extras
-      ? await this.router.navigate(['/lobby'], extras)
-      : await this.router.navigate(['/lobby']);
-
-    if (!navigated) {
-      console.warn('[Landing] Navigation to /lobby returned false. Check routes and guards.');
-      this.errorMessage.set('Could not open /lobby. Check route configuration or session guard.');
+    this.errorMessage.set(null);
+    if (nextMode !== 'known') {
+      this.showPlansPreview.set(false);
     }
   }
 
-  async submitPseudo(): Promise<void> {
-    const candidate = this.pseudo.trim().slice(0, 24);
-    if (!candidate) {
-      this.errorMessage.set('Enter a pseudo to join waiting huddles.');
+  protected toggleCreateAccount(create: boolean): void {
+    this.creatingAccount.set(create);
+    this.errorMessage.set(null);
+    this.showPlansPreview.set(false);
+    if (create) {
+      if (!this.selectedPlan()) {
+        this.selectedPlan.set('free');
+      }
+      this.planConfirmed.set(false);
+    } else {
+      this.planConfirmed.set(true);
+    }
+  }
+
+  protected choosePlan(planId: PlanTier): void {
+    this.selectedPlan.set(planId);
+    this.errorMessage.set(null);
+  }
+
+  protected togglePlansPreview(force?: boolean): void {
+    this.showPlansPreview.update((current) => (typeof force === 'boolean' ? force : !current));
+  }
+
+  protected confirmPlanSelection(): void {
+    if (!this.selectedPlan()) {
+      this.errorMessage.set('Please select a tier to continue.');
+      return;
+    }
+    this.planConfirmed.set(true);
+    this.showPlansPreview.set(false);
+    this.errorMessage.set(null);
+  }
+
+  protected changeSelectedPlan(): void {
+    this.planConfirmed.set(false);
+    this.showPlansPreview.set(false);
+    this.errorMessage.set(null);
+  }
+
+  protected async resumeSession(): Promise<void> {
+    this.errorMessage.set(null);
+    await this.router.navigate(['/lobby']);
+  }
+
+  protected clearSavedSession(): void {
+    this.session.clearSession();
+    this.errorMessage.set(null);
+  }
+
+  protected async submitPseudo(): Promise<void> {
+    const trimmed = this.pseudo.trim();
+    if (!trimmed) {
+      this.errorMessage.set('Please enter a pseudo.');
       return;
     }
 
     this.busy.set(true);
-    this.errorMessage.set('');
-
-    let check: Awaited<ReturnType<SessionService['checkAlias']>>;
-    try {
-      check = await this.session.checkAlias(candidate);
-    } catch {
-      this.errorMessage.set('Could not reach the server to validate your pseudo.');
-      this.busy.set(false);
-      return;
-    }
-
-    const isAvailable = Boolean(check.available);
-    if (!isAvailable) {
-      this.errorMessage.set(check.error || 'That pseudo is already in use.');
-      this.busy.set(false);
-      return;
-    }
+    this.errorMessage.set(null);
 
     try {
-      this.session.setAlias(check.alias || candidate);
-      await this.goToLobby();
+      await firstValueFrom(this.auth.enterPseudo(trimmed));
+      await this.router.navigate(['/lobby']);
+    } catch (err: unknown) {
+      this.errorMessage.set(this.extractError(err, 'Could not enter with that pseudo.'));
     } finally {
       this.busy.set(false);
     }
   }
 
-  async submitKnownUser(): Promise<void> {
-    const cleanUser = this.username.trim();
-    const cleanPass = this.password;
-
-    if (!cleanUser || !cleanPass) {
-      this.errorMessage.set('Enter both your username and password.');
+  protected async submitKnownUser(): Promise<void> {
+    const trimmedUsername = this.username.trim();
+    if (!trimmedUsername || !this.password) {
+      this.errorMessage.set('Username and password are required.');
       return;
     }
 
     if (this.creatingAccount()) {
-      if (cleanPass.length < 6) {
-        this.errorMessage.set('Password must be at least 6 characters.');
+      const tier = this.selectedPlan();
+      if (!tier) {
+        this.planConfirmed.set(false);
+        this.errorMessage.set('Please select a tier first.');
         return;
       }
-      if (cleanPass !== this.confirmPassword) {
+
+      if (this.password !== this.confirmPassword) {
         this.errorMessage.set('Passwords do not match.');
         return;
       }
+
+      this.busy.set(true);
+      this.errorMessage.set(null);
+
+      try {
+        await firstValueFrom(
+          this.auth.register({
+            username: trimmedUsername,
+            displayAlias: this.displayAlias.trim() || undefined,
+            password: this.password,
+            plan: tier,
+          }),
+        );
+        await this.router.navigate(['/lobby']);
+      } catch (err: unknown) {
+        this.errorMessage.set(this.extractError(err, 'Could not create account.'));
+      } finally {
+        this.busy.set(false);
+      }
+      return;
     }
 
     this.busy.set(true);
-    this.errorMessage.set('');
-
-    const endpoint = this.creatingAccount() ? '/auth/register' : '/auth/login';
-    const payload: Record<string, string> = {
-      username: cleanUser,
-      password: cleanPass,
-    };
-
-    if (this.creatingAccount() && this.displayAlias.trim()) {
-      payload['displayAlias'] = this.displayAlias.trim().slice(0, 24);
-    }
+    this.errorMessage.set(null);
 
     try {
-      const response = await fetch(`${this.baseUrl}${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = (await response.json()) as AuthApiResponse;
-
-      if (!response.ok || !data.user) {
-        this.errorMessage.set(
-          data.error ||
-            (this.creatingAccount()
-              ? 'Could not create account.'
-              : 'Invalid username or password.')
-        );
-        return;
-      }
-
-      this.session.setSession({
-        alias: data.user.displayAlias || data.user.username,
-        track: 'known',
-        userId: data.user.id,
-        username: data.user.username,
-        role: data.user.role,
-        plan: data.user.plan ?? 'tier1',
-      });
-      await this.goToLobby();
-    } catch {
-      this.errorMessage.set('Authentication request failed. Check server connection.');
+      await firstValueFrom(
+        this.auth.login({
+          username: trimmedUsername,
+          password: this.password,
+        }),
+      );
+      await this.router.navigate(['/lobby']);
+    } catch (err: unknown) {
+      this.errorMessage.set(this.extractError(err, 'Invalid username or password.'));
     } finally {
       this.busy.set(false);
     }
   }
 
-  async submitEventCode(): Promise<void> {
-    const cleanCode = this.eventCode.trim().toUpperCase();
-    const cleanName = this.eventParticipantName.trim().slice(0, 24);
-
-    if (!cleanCode) {
-      this.errorMessage.set('Enter an event code from your organizer.');
+  protected async submitEventCode(): Promise<void> {
+    const trimmedCode = this.eventCode.trim();
+    if (!trimmedCode) {
+      this.errorMessage.set('Please enter an event code.');
       return;
     }
 
     this.busy.set(true);
-    this.errorMessage.set('');
+    this.errorMessage.set(null);
 
     try {
-      const response = await fetch(`${this.baseUrl}/events/validate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code: cleanCode,
-          participantName: cleanName || undefined,
-        }),
-      });
-      const data = (await response.json()) as {
-        valid?: boolean;
-        alias?: string;
-        error?: string;
-      };
-
-      if (!response.ok || !data.valid) {
-        this.errorMessage.set(data.error || 'Event code not found or inactive.');
-        return;
-      }
-
-      const fallbackAlias = cleanName || `Guest-${cleanCode.slice(0, 6)}`;
-      this.session.setSession({
-        alias: data.alias || fallbackAlias,
-        track: 'event',
-        eventCode: cleanCode,
-      });
-      await this.goToLobby({ queryParams: { eventCode: cleanCode } });
-    } catch {
-      this.errorMessage.set('Could not verify event code right now.');
+      await firstValueFrom(
+        this.auth.enterEventCode(
+          trimmedCode,
+          this.eventParticipantName.trim() || undefined,
+        ),
+      );
+      await this.router.navigate(['/lobby']);
+    } catch (err: unknown) {
+      this.errorMessage.set(this.extractError(err, 'Could not validate that event code.'));
     } finally {
       this.busy.set(false);
     }
+  }
+
+  private extractError(err: unknown, fallback: string): string {
+    if (err && typeof err === 'object') {
+      const record = err as { error?: { message?: unknown }; message?: unknown };
+      if (record.error && typeof record.error.message === 'string') {
+        return record.error.message;
+      }
+      if (typeof record.message === 'string') {
+        return record.message;
+      }
+    }
+    return fallback;
   }
 }

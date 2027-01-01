@@ -5,14 +5,11 @@
   "type": "commonjs",
   "main": "server/dist/server/server.js",
   "scripts": {
-    "build:client": "npm --prefix client install --no-audit --no-fund && npm --prefix client run build && npm run build:server",
+    "build": "npm --prefix client install --no-audit --no-fund && npm --prefix client run build && npm run build:server",
     "build:server": "tsc -p server",
-    "build": "npm run build:client",
-    "start": "node server/dist/server/server.js",
+    "start": "node --env-file-if-exists=.env server/dist/server/server.js",
     "dev:server": "npm run build:server && npm start",
-    "dev:client": "npm --prefix client run start",
-    "dev:client:watch": "npm --prefix client run build -- --watch",
-    "dev": "npm run build:server && (node server/dist/server/server.js & npm --prefix client run start)"
+    "dev:client": "npm --prefix client run build -- --watch"
   },
   "dependencies": {
     "@types/node": "^26.6.12",

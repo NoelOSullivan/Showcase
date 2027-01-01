@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import type { AccountPlan, PlayerKind, UserRole } from '../shared/huddle-contracts';
+import {
+  DEFAULT_ACCOUNT_PLAN,
+  normalizeAccountPlan,
+  normalizePlayerKind,
+  type AccountPlan,
+  type PlayerKind,
+  type UserRole,
+} from '../shared/huddle-contracts';
 import { handleAuthRoutes } from './authRoutes';
 import { createMySqlPoolFromEnv, RepositoryError, UserRepository } from './db/userRepository';
 import { canCreateHuddleWithVisibility, canJoinHuddle } from './huddleAccess';
@@ -12,7 +19,6 @@ import {
   normalizeAlias,
   normalizeHuddleCode,
   normalizeHuddleName,
-  normalizeKind,
   normalizeUserId,
   normalizeVisibility,
   toHuddleSummary,
@@ -150,10 +156,6 @@ function normalizeRole(raw: unknown): UserRole {
   return 'player';
 }
 
-function normalizePlan(raw: unknown): AccountPlan {
-  return raw === 'teamcraft' ? 'teamcraft' : 'tier1';
-}
-
 const store = new HuddleStore<WebSocket>();
 const clientMeta = new Map<WebSocket, ClientSessionMeta>();
 const accountsByUsername = new Map<string, StoredAccount>();
@@ -181,7 +183,7 @@ function seedInitialData(): void {
     displayAlias: 'HostOne',
     passwordHash: hashPassword('huddle123'),
     role: 'player',
-    plan: 'teamcraft',
+    plan: 'corporate',
   };
   accountsByUsername.set(hostAccount.username, hostAccount);
   accountsById.set(hostAccount.id, hostAccount);
@@ -194,10 +196,6 @@ function seedInitialData(): void {
     kind: 'known',
     userId: hostAccount.id,
   });
-  const demo = store.huddles.get('TC-DEMO-2026');
-  if (demo && demo.players[0]) {
-    demo.players[0].connected = false;
-  }
 }
 
 function sendJson(ws: WebSocket, payload: unknown): void {
@@ -226,8 +224,9 @@ function broadcastToHuddle(huddleCode: string, payload: unknown): void {
     return;
   }
 
+  const summary = toHuddleSummary(huddle);
   const memberKeys = new Set<string>();
-  for (const player of huddle.players) {
+  for (const player of summary.players) {
     if (player.kind === 'known' && typeof player.userId === 'number') {
       memberKeys.add(`known:${player.userId}`);
     } else {
@@ -271,11 +270,12 @@ function releaseClientSession(ws: WebSocket): void {
       });
       broadcastHuddleList();
     } else if (updatedHuddle) {
-      broadcastToHuddle(updatedHuddle.code, {
+      const updatedSummary = toHuddleSummary(updatedHuddle);
+      broadcastToHuddle(updatedSummary.code, {
         type: 'huddle:updated',
-        huddle: toHuddleSummary(updatedHuddle),
+        huddle: updatedSummary,
       });
-      if (updatedHuddle.visibility === 'public') {
+      if (updatedSummary.visibility === 'public') {
         broadcastHuddleList();
       }
     } else if (leftHuddleCode) {
@@ -382,6 +382,7 @@ const server = http.createServer(async (req, res) => {
       const password = String(body['password'] ?? '');
       const displayAlias =
         normalizeAlias(body['displayAlias']) || String(body['username'] ?? '').trim().slice(0, 24);
+      const plan: AccountPlan = normalizeAccountPlan(body['plan'], DEFAULT_ACCOUNT_PLAN);
 
       if (!username || !password) {
         sendHttpJson(res, 400, { ok: false, error: 'Username and password are required.' });
@@ -402,7 +403,7 @@ const server = http.createServer(async (req, res) => {
         displayAlias,
         passwordHash: hashPassword(password),
         role: 'player',
-        plan: 'tier1',
+        plan,
       };
       accountsByUsername.set(username, account);
       accountsById.set(account.id, account);
@@ -480,7 +481,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const alias = participantName || `Guest-${code.slice(0, 6)}`;
-      sendHttpJson(res, 200, { valid: true, alias });
+      sendHttpJson(res, 200, { valid: true, alias, code, kind: 'code_guest' as PlayerKind });
     } catch {
       sendHttpJson(res, 400, { valid: false, error: 'Invalid event code request.' });
     }
@@ -510,17 +511,25 @@ wss.on('connection', (ws: WebSocket) => {
 
     const type = typeof payload.type === 'string' ? payload.type : '';
     const alias = normalizeAlias(payload.alias);
-    const kind = normalizeKind(payload.kind);
+    const kind = normalizePlayerKind(payload.kind);
     const userId = normalizeUserId(payload.userId);
     const role = normalizeRole(payload.role);
-    const plan = normalizePlan(payload.plan);
+    const plan = normalizeAccountPlan(payload.plan, DEFAULT_ACCOUNT_PLAN);
     const prevMeta = clientMeta.get(ws);
 
     switch (type) {
       case 'session:register': {
+        if (!alias) {
+          releaseClientSession(ws);
+          clientMeta.set(ws, { ws });
+          sendJson(ws, { type: 'huddles:list', huddles: store.toPublicHuddleList() });
+          break;
+        }
+
+        const effectiveKind: PlayerKind = kind === 'code_guest' ? 'guest' : kind;
         const bound = store.bindSession(
           ws,
-          { alias, kind, userId },
+          { alias, kind: effectiveKind, userId },
           prevMeta,
           getReservedAccountUsernames()
         );
@@ -532,8 +541,8 @@ wss.on('connection', (ws: WebSocket) => {
         clientMeta.set(ws, {
           ws,
           alias,
-          kind,
-          ...(kind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
+          kind: effectiveKind,
+          ...(effectiveKind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
         });
         sendJson(ws, { type: 'huddles:list', huddles: store.toPublicHuddleList() });
         break;
@@ -545,8 +554,12 @@ wss.on('connection', (ws: WebSocket) => {
           return;
         }
 
+        const effectiveKind: PlayerKind = kind === 'known' ? 'known' : 'guest';
         const visibility = normalizeVisibility(payload.visibility);
-        const access = canCreateHuddleWithVisibility({ kind, role, plan }, visibility);
+        const access = canCreateHuddleWithVisibility(
+          { kind: effectiveKind, role, plan },
+          visibility
+        );
         if (!access.allowed) {
           sendError(
             ws,
@@ -557,7 +570,7 @@ wss.on('connection', (ws: WebSocket) => {
 
         const created = store.createHuddle({
           alias,
-          kind,
+          kind: effectiveKind,
           userId,
           visibility,
           name: normalizeHuddleName(payload.name),
@@ -567,14 +580,15 @@ wss.on('connection', (ws: WebSocket) => {
           return;
         }
 
+        const summary = toHuddleSummary(created.huddle);
         const bound = store.bindSession(
           ws,
-          { alias, kind, userId },
+          { alias, kind: effectiveKind, userId },
           prevMeta,
           getReservedAccountUsernames()
         );
         if (!bound.ok) {
-          store.huddles.delete(created.huddle.code);
+          store.huddles.delete(summary.code);
           sendError(ws, bound.error ?? 'Unable to bind session.');
           return;
         }
@@ -582,14 +596,13 @@ wss.on('connection', (ws: WebSocket) => {
         clientMeta.set(ws, {
           ws,
           alias,
-          kind,
-          ...(kind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
+          kind: effectiveKind,
+          ...(effectiveKind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
         });
 
-        const summary = toHuddleSummary(created.huddle);
-        sendJson(ws, { type: 'huddle:joined', huddle: summary });
-        broadcastToHuddle(created.huddle.code, { type: 'huddle:updated', huddle: summary });
-        if (created.huddle.visibility === 'public') {
+        sendJson(ws, { type: 'huddle:joined', huddle: summary, kind: effectiveKind });
+        broadcastToHuddle(summary.code, { type: 'huddle:updated', huddle: summary });
+        if (summary.visibility === 'public') {
           broadcastHuddleList();
         }
         break;
@@ -608,7 +621,14 @@ wss.on('connection', (ws: WebSocket) => {
           return;
         }
 
-        const joinAccess = canJoinHuddle({ kind, role, plan }, targetHuddle);
+        const targetSummary = toHuddleSummary(targetHuddle);
+        const effectiveKind: PlayerKind = kind === 'known' ? 'known' : 'code_guest';
+
+        const joinAccess = canJoinHuddle(
+          { kind: effectiveKind, role, plan },
+          { visibility: targetSummary.visibility, code: targetCode },
+          { hasHuddleCode: true }
+        );
         if (!joinAccess.allowed) {
           sendError(ws, joinAccess.reason ?? 'You cannot join this huddle.');
           return;
@@ -616,7 +636,7 @@ wss.on('connection', (ws: WebSocket) => {
 
         const bound = store.bindSession(
           ws,
-          { alias, kind, userId },
+          { alias, kind: effectiveKind, userId },
           prevMeta,
           getReservedAccountUsernames()
         );
@@ -625,7 +645,7 @@ wss.on('connection', (ws: WebSocket) => {
           return;
         }
 
-        const joined = store.joinHuddle({ code: targetCode, alias, kind, userId });
+        const joined = store.joinHuddle({ code: targetCode, alias, kind: effectiveKind, userId });
         if (!joined.ok) {
           sendError(ws, joined.error);
           return;
@@ -634,14 +654,14 @@ wss.on('connection', (ws: WebSocket) => {
         clientMeta.set(ws, {
           ws,
           alias,
-          kind,
-          ...(kind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
+          kind: effectiveKind,
+          ...(effectiveKind === 'known' && typeof userId === 'number' ? { userId, role, plan } : {}),
         });
 
         const summary = toHuddleSummary(joined.huddle);
-        sendJson(ws, { type: 'huddle:joined', huddle: summary });
-        broadcastToHuddle(joined.huddle.code, { type: 'huddle:updated', huddle: summary });
-        if (joined.huddle.visibility === 'public') {
+        sendJson(ws, { type: 'huddle:joined', huddle: summary, kind: effectiveKind });
+        broadcastToHuddle(summary.code, { type: 'huddle:updated', huddle: summary });
+        if (summary.visibility === 'public') {
           broadcastHuddleList();
         }
         break;
@@ -674,11 +694,12 @@ wss.on('connection', (ws: WebSocket) => {
           });
           broadcastHuddleList();
         } else if (updatedHuddle) {
-          broadcastToHuddle(updatedHuddle.code, {
+          const updatedSummary = toHuddleSummary(updatedHuddle);
+          broadcastToHuddle(updatedSummary.code, {
             type: 'huddle:updated',
-            huddle: toHuddleSummary(updatedHuddle),
+            huddle: updatedSummary,
           });
-          if (updatedHuddle.visibility === 'public') {
+          if (updatedSummary.visibility === 'public') {
             broadcastHuddleList();
           }
         } else if (leftHuddleCode) {

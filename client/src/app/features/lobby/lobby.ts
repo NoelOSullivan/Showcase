@@ -1,385 +1,228 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { SessionService } from '../../core/session';
 import {
-  AccountPlan,
-  HuddleCapabilities,
-  HuddleSummary,
-  HuddleVisibility,
-  Player,
-  PlayerKind,
-  UserRole,
+  type HuddleCapabilities,
+  type HuddleSummary,
+  type HuddleVisibility,
 } from '../../../../../shared/huddle-contracts';
+import { SessionService } from '../../core/session';
 
-export type {
-  AccountPlan,
-  HuddleCapabilities,
-  HuddleSummary,
-  HuddleVisibility,
-  Player,
-  PlayerKind,
-  UserRole,
-};
+export type LobbyModalKind = 'create' | 'join-code' | null;
 
 @Component({
   selector: 'app-lobby',
   standalone: true,
+  imports: [CommonModule, FormsModule],
   templateUrl: './lobby.html',
   styleUrl: './lobby.scss',
 })
-export class Lobby implements OnInit, OnDestroy {
+export class LobbyComponent {
   private readonly router = inject(Router);
-  private readonly sessionService = inject(SessionService);
+  readonly sessionService = inject(SessionService);
 
-  private socket: WebSocket | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private leaveTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
-  private manualClose = false;
+  readonly huddles = signal<HuddleSummary[]>([]);
+  readonly activeModal = signal<LobbyModalKind>(null);
+  readonly busy = signal<boolean>(false);
+  readonly feedbackError = signal<string | null>(null);
+  readonly huddleNameInput = signal<string>('');
+  readonly huddleVisibilityInput = signal<HuddleVisibility>('public');
+  readonly joinCodeInput = signal<string>('');
 
   readonly currentAlias = computed(() => this.sessionService.alias());
+  readonly currentKind = computed(() => this.sessionService.kind());
   readonly currentTrack = computed(() => this.sessionService.track());
-  readonly currentKind = computed<PlayerKind>(() =>
-    this.sessionService.isKnownUser() ? 'known' : 'guest'
+  readonly activeHuddle = computed(() => this.sessionService.activeHuddle());
+  readonly isInHuddle = computed(
+    () => Boolean(this.activeHuddle()?.code) || Boolean(this.sessionService.activeHuddleCode())
   );
-  readonly currentRole = computed<UserRole>(() => this.sessionService.role() ?? 'player');
-  readonly currentPlan = computed<AccountPlan>(() => this.sessionService.plan());
-  readonly currentUserId = computed<number | undefined>(() => {
+  readonly errorMessage = computed(() => this.feedbackError() ?? this.sessionService.lastError());
+
+  readonly parsedUserId = computed<number | undefined>(() => {
     const rawId = this.sessionService.identity()?.userId;
-    if (typeof rawId === 'number') {
+    if (typeof rawId === 'number' && Number.isFinite(rawId) && rawId > 0) {
       return rawId;
     }
     if (typeof rawId === 'string' && rawId.trim() !== '') {
-      const parsed = Number(rawId);
-      return Number.isFinite(parsed) ? parsed : undefined;
+      const parsed = Number(rawId.trim());
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
     }
     return undefined;
   });
 
   readonly capabilities = computed<HuddleCapabilities>(() => {
-    const isKnownAccount = this.sessionService.isKnownUser();
+    const base = this.sessionService.capabilities();
     const isPrivilegedRole = this.sessionService.isAdmin();
     const isTeamcraft = this.sessionService.isTeamcraft();
 
     return {
-      canCreatePublicHuddle: isKnownAccount || isPrivilegedRole,
-      canCreatePrivateHuddle: isPrivilegedRole || isTeamcraft,
-      canJoinActiveHuddle: isPrivilegedRole || isTeamcraft,
-      canManageEvents: isPrivilegedRole,
+      ...base,
+      canCreatePublicHuddle: base.canCreatePublicHuddle || isPrivilegedRole,
+      canCreatePrivateHuddle: base.canCreatePrivateHuddle || isPrivilegedRole || isTeamcraft,
+      canJoinActiveHuddle: base.canJoinActiveHuddle || isPrivilegedRole || isTeamcraft,
+      canManageEvents: base.canManageEvents || isPrivilegedRole || isTeamcraft,
       canAdministerPlatform: this.sessionService.isSuperAdmin(),
     };
   });
 
-  readonly huddles = signal<HuddleSummary[]>([]);
-  readonly activeHuddle = signal<HuddleSummary | null>(null);
-  readonly busy = signal<boolean>(false);
-  readonly errorMessage = signal<string>('');
-
-  readonly huddleNameInput = signal<string>('');
-  readonly joinCodeInput = signal<string>('');
-
-  readonly isInHuddle = computed(() => this.activeHuddle() !== null);
-
-  ngOnInit(): void {
-    this.manualClose = false;
+  openCreateModal(visibility?: HuddleVisibility): void {
+    this.feedbackError.set(null);
+    this.sessionService.setError(null);
     if (!this.sessionService.isSignedIn()) {
-      void this.router.navigate(['/'], { replaceUrl: true });
+      this.feedbackError.set('Please set a display name before creating a huddle.');
       return;
     }
-
-    this.connectWebSocket();
+    if (!this.capabilities().canCreatePublicHuddle && !this.capabilities().canCreatePrivateHuddle) {
+      this.feedbackError.set('Your current session cannot create huddles.');
+      return;
+    }
+    const defaultVis = this.capabilities().canCreatePrivateHuddle ? 'private' : 'public';
+    this.huddleVisibilityInput.set(visibility ?? defaultVis);
+    this.activeModal.set('create');
   }
 
-  ngOnDestroy(): void {
-    this.clearLeaveTimeout();
-    this.closeSocket(true);
+  openJoinCodeModal(prefillCode = ''): void {
+    this.feedbackError.set(null);
+    this.sessionService.setError(null);
+    this.joinCodeInput.set(prefillCode.trim().toUpperCase());
+    this.activeModal.set('join-code');
   }
 
-  canJoinHuddleSummary(huddle: HuddleSummary): boolean {
+  closeModal(): void {
+    this.feedbackError.set(null);
+    this.activeModal.set(null);
+  }
+
+  canJoinHuddleItem(huddle: HuddleSummary): boolean {
+    if (huddle.status === 'finished') {
+      return false;
+    }
     if (huddle.status === 'active' && !this.capabilities().canJoinActiveHuddle) {
+      return false;
+    }
+    if (huddle.visibility === 'private' && !this.capabilities().canJoinPrivateHuddles) {
       return false;
     }
     return true;
   }
 
-  private baseIdentityPayload(): Record<string, unknown> {
-    const kind = this.currentKind();
-    const userId = this.currentUserId();
-    return {
-      alias: this.currentAlias().trim(),
-      kind,
-      ...(kind === 'known'
-        ? {
-            ...(typeof userId === 'number' ? { userId } : {}),
-            role: this.currentRole(),
-            plan: this.currentPlan(),
+  joinHuddle(target: HuddleSummary | string): void {
+    this.feedbackError.set(null);
+    this.sessionService.setError(null);
+
+    const huddle: HuddleSummary | undefined =
+      typeof target === 'string'
+        ? this.huddles().find((h) => h.code.toUpperCase() === target.trim().toUpperCase()) ?? {
+            code: target.trim().toUpperCase(),
+            name: `Huddle ${target.trim().toUpperCase()}`,
+            visibility: 'public',
+            status: 'waiting',
+            hostAlias: '',
+            players: [],
           }
-        : {}),
-    };
-  }
+        : target;
 
-  createHuddle(visibility: HuddleVisibility = 'public'): void {
-    const alias = this.currentAlias().trim();
-    if (!alias) {
-      this.errorMessage.set('Missing display name.');
+    if (!huddle.code) {
+      this.feedbackError.set('Invalid huddle code.');
+      return;
+    }
+    if (!this.canJoinHuddleItem(huddle)) {
+      this.feedbackError.set('You cannot join this huddle right now.');
       return;
     }
 
-    if (visibility === 'private' && !this.capabilities().canCreatePrivateHuddle) {
-      this.errorMessage.set('Private huddles require a Teamcraft plan or admin role.');
-      return;
-    }
-
-    if (visibility === 'public' && !this.capabilities().canCreatePublicHuddle) {
-      this.errorMessage.set('Sign in with an account to create a public huddle.');
-      return;
-    }
-
-    const current = this.activeHuddle();
-    if (current) {
-      this.errorMessage.set(
-        `You are already in huddle ${current.code}. Leave it before creating a new huddle.`
-      );
-      return;
-    }
-
-    const trimmedName = this.huddleNameInput().trim().slice(0, 40);
-
-    this.busy.set(true);
-    this.errorMessage.set('');
-    this.sendWs({
-      type: 'huddle:create',
-      ...this.baseIdentityPayload(),
-      visibility,
-      ...(trimmedName ? { name: trimmedName } : {}),
-    });
-  }
-
-  joinHuddle(code: string): void {
-    const normalizedCode = code.trim().toUpperCase();
-    const alias = this.currentAlias().trim();
-    if (!normalizedCode || !alias) {
-      this.errorMessage.set('Enter a huddle code first.');
-      return;
-    }
-
-    const current = this.activeHuddle();
-    if (current && current.code !== normalizedCode) {
-      this.errorMessage.set(
-        `You are already in huddle ${current.code}. Leave it before joining ${normalizedCode}.`
-      );
-      return;
-    }
-
-    this.busy.set(true);
-    this.errorMessage.set('');
-    this.sendWs({
-      type: 'huddle:join',
-      ...this.baseIdentityPayload(),
-      code: normalizedCode,
-    });
+    this.sessionService.setActiveHuddle(huddle);
+    void this.router.navigate(['/huddle', huddle.code]);
   }
 
   submitJoinByCode(): void {
-    const code = this.joinCodeInput().trim().toUpperCase();
-    if (!code) {
-      this.errorMessage.set('Enter a huddle code to join.');
+    const cleanCode = this.joinCodeInput().trim().toUpperCase();
+    if (!cleanCode) {
+      this.feedbackError.set('Please enter a huddle code.');
       return;
     }
-    this.joinHuddle(code);
+    this.closeModal();
+    this.joinHuddle(cleanCode);
   }
 
-  leaveHuddle(code?: string): void {
-    const targetCode = (code ?? this.activeHuddle()?.code ?? '').trim().toUpperCase();
-    if (!targetCode || this.busy()) {
-      return;
-    }
-
+  createHuddle(visibility?: HuddleVisibility): void {
+    this.feedbackError.set(null);
+    this.sessionService.setError(null);
     this.busy.set(true);
-    this.errorMessage.set('');
-    this.sendWs({
-      type: 'huddle:leave',
-      ...this.baseIdentityPayload(),
-      code: targetCode,
-    });
 
-    this.clearLeaveTimeout();
-    this.leaveTimeoutTimer = setTimeout(() => {
-      if (this.busy() && this.activeHuddle()?.code === targetCode) {
-        this.busy.set(false);
-        this.activeHuddle.set(null);
+    try {
+      const targetVisibility = visibility ?? this.huddleVisibilityInput();
+      this.huddleVisibilityInput.set(targetVisibility);
+
+      if (targetVisibility === 'private' && !this.capabilities().canCreatePrivateHuddle) {
+        this.feedbackError.set('Upgrade your plan to create private huddles.');
+        return;
       }
-    }, 2000);
+      if (targetVisibility === 'public' && !this.capabilities().canCreatePublicHuddle) {
+        this.feedbackError.set('Your current session cannot create public huddles.');
+        return;
+      }
+
+      const name = this.huddleNameInput().trim() || 'Squad Huddle';
+      const generatedCode = Math.random().toString(36).slice(2, 8).toUpperCase();
+      const alias = this.currentAlias().trim() || 'Host';
+
+      const created: HuddleSummary = {
+        code: generatedCode,
+        name,
+        visibility: targetVisibility,
+        status: 'waiting',
+        hostAlias: alias,
+        players: [
+          {
+            alias,
+            kind: this.sessionService.kind(),
+            ...(this.parsedUserId() !== undefined ? { userId: this.parsedUserId() } : {}),
+            isHost: true,
+            connected: true,
+          },
+        ],
+      };
+
+      this.huddles.update((list) => [created, ...list]);
+      this.sessionService.setActiveHuddle(created);
+      this.huddleNameInput.set('');
+      this.closeModal();
+      void this.router.navigate(['/huddle', created.code]);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  submitCreateHuddle(): void {
+    this.createHuddle(this.huddleVisibilityInput());
+  }
+
+  leaveHuddle(_code?: string): void {
+    this.feedbackError.set(null);
+    this.sessionService.setError(null);
+    this.sessionService.clearActiveHuddle();
+  }
+
+  leaveLobby(): void {
+    this.busy.set(true);
+    this.feedbackError.set(null);
+    this.sessionService.setError(null);
+    this.activeModal.set(null);
+    try {
+      this.sessionService.clearSession();
+      void this.router.navigate(['/']);
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   leaveOrLogout(): void {
-    const currentHuddle = this.activeHuddle()?.code;
-    const identity = this.baseIdentityPayload();
-
-    if (currentHuddle) {
-      this.sendWs({
-        type: 'huddle:leave',
-        ...identity,
-        code: currentHuddle,
-      });
-    }
-
-    this.sendWs({
-      type: 'session:logout',
-      ...identity,
-    });
-
-    this.clearLeaveTimeout();
-    this.closeSocket(true);
-    this.activeHuddle.set(null);
-    this.busy.set(false);
-    this.errorMessage.set('');
-    this.sessionService.clearAlias();
-
-    void this.router.navigate(['/'], { replaceUrl: true, queryParams: {} }).then((navigated) => {
-      if (!navigated && typeof window !== 'undefined') {
-        window.location.assign('/');
-      }
-    });
-  }
-
-  private clearLeaveTimeout(): void {
-    if (this.leaveTimeoutTimer) {
-      clearTimeout(this.leaveTimeoutTimer);
-      this.leaveTimeoutTimer = null;
-    }
-  }
-
-  private closeSocket(permanent: boolean): void {
-    if (permanent) {
-      this.manualClose = true;
-    }
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.socket) {
-      this.socket.onclose = null;
-      this.socket.close();
-      this.socket = null;
-    }
-  }
-
-  private connectWebSocket(): void {
-    if (this.manualClose) {
-      return;
-    }
-
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-    const ws = new WebSocket(wsUrl);
-    this.socket = ws;
-
-    ws.onopen = () => {
-      this.errorMessage.set('');
-      this.sendWs({
-        type: 'session:register',
-        ...this.baseIdentityPayload(),
-      });
-    };
-
-    ws.onmessage = (event: MessageEvent) => {
-      let data: {
-        type?: string;
-        huddles?: HuddleSummary[];
-        huddle?: HuddleSummary;
-        code?: string;
-        message?: string;
-      };
-
-      try {
-        data = JSON.parse(String(event.data));
-      } catch {
-        return;
-      }
-
-      switch (data.type) {
-        case 'huddles:list':
-          this.huddles.set(
-            Array.isArray(data.huddles)
-              ? data.huddles.filter((h) => h.visibility !== 'private')
-              : []
-          );
-          break;
-
-        case 'huddle:joined':
-          this.busy.set(false);
-          if (data.huddle) {
-            this.activeHuddle.set(data.huddle);
-            this.joinCodeInput.set('');
-            this.huddleNameInput.set('');
-          }
-          break;
-
-        case 'huddle:updated':
-          if (data.huddle) {
-            if (this.activeHuddle()?.code === data.huddle.code) {
-              this.activeHuddle.set(data.huddle);
-            }
-            if (data.huddle.visibility === 'public') {
-              this.huddles.update((list) => {
-                const exists = list.some((h) => h.code === data.huddle!.code);
-                return exists
-                  ? list.map((h) => (h.code === data.huddle!.code ? data.huddle! : h))
-                  : [...list, data.huddle!];
-              });
-            } else {
-              this.huddles.update((list) => list.filter((h) => h.code !== data.huddle!.code));
-            }
-          }
-          break;
-
-        case 'huddle:left':
-          this.clearLeaveTimeout();
-          this.busy.set(false);
-          if (!data.code || this.activeHuddle()?.code === data.code) {
-            this.activeHuddle.set(null);
-          }
-          break;
-
-        case 'huddle:closed':
-          this.clearLeaveTimeout();
-          this.busy.set(false);
-          if (!data.code || this.activeHuddle()?.code === data.code) {
-            this.activeHuddle.set(null);
-            if (data.message) {
-              this.errorMessage.set(data.message);
-            }
-          }
-          if (data.code) {
-            this.huddles.update((list) => list.filter((h) => h.code !== data.code));
-          }
-          break;
-
-        case 'error':
-          this.clearLeaveTimeout();
-          this.busy.set(false);
-          this.errorMessage.set(data.message || 'An error occurred.');
-          break;
-      }
-    };
-
-    ws.onerror = () => {
-      this.errorMessage.set('Connection error with the Huddle server.');
-    };
-
-    ws.onclose = () => {
-      if (this.manualClose) {
-        return;
-      }
-      this.reconnectTimer = setTimeout(() => {
-        this.connectWebSocket();
-      }, 1500);
-    };
-  }
-
-  private sendWs(payload: Record<string, unknown>): void {
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify(payload));
-    }
+    this.leaveLobby();
   }
 }
+
+export { LobbyComponent as Lobby };

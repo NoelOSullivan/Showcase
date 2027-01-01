@@ -1,0 +1,37 @@
+<div class="plans-comparison" [class.embedded]="embedded()">
+  <div class="plans-header">
+    <div>
+      <h4>Tier Comparison</h4>
+      <p>
+        Each player has their own space, objectives, and challenges—succeeding together by sharing
+        info and objects in-world.
+      </p>
+    </div>
+    @if (embedded()) {
+      <button type="button" class="secondary-btn compact-btn" (click)="closed.emit()">
+        Back to cards
+      </button>
+    }
+  </div>
+
+  <div class="plans-list">
+    @for (plan of plans; track plan.id) {
+      <article class="plan-card">
+        <div class="plan-card-top">
+          <strong>{{ plan.label }}</strong>
+          @if (plan.id !== 'corporate') {
+            <span>${{ plan.priceMonthly }}/mo</span>
+          } @else {
+            <span>Custom</span>
+          }
+        </div>
+        <p class="plan-summary">{{ plan.summary }}</p>
+        <ul>
+          @for (item of plan.highlights; track item) {
+            <li>{{ item }}</li>
+          }
+        </ul>
+      </article>
+    }
+  </div>
+</div>

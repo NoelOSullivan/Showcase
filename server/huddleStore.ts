@@ -9,7 +9,7 @@ import type {
 
 export interface ServerHuddle extends HuddleSummary {
   visibility: HuddleVisibility;
-  name?: string;
+  name: string;
 }
 
 export interface SessionIdentity {
@@ -77,7 +77,7 @@ export function normalizeHuddleCode(raw: unknown): string {
 export function toHuddleSummary(huddle: ServerHuddle): HuddleSummary {
   return {
     code: huddle.code,
-    ...(huddle.name ? { name: huddle.name } : {}),
+    name: huddle.name.trim() || `Huddle ${huddle.code}`,
     visibility: huddle.visibility,
     status: huddle.status,
     hostAlias: huddle.hostAlias,
@@ -237,7 +237,7 @@ export class HuddleStore<TSocket = unknown> {
 
     const huddle: ServerHuddle = {
       code,
-      ...(params.name ? { name: params.name } : {}),
+      name: params.name?.trim() || `Huddle ${code}`,
       visibility: params.visibility,
       status: 'waiting' as HuddleStatus,
       hostAlias: params.alias,

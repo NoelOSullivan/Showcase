@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { HuddleStore } from './huddleStore';
+import { HuddleStore, toHuddleSummary } from './huddleStore';
 
 describe('HuddleStore', () => {
   it('creates public and private huddles and filters public list', () => {
@@ -76,11 +76,13 @@ describe('HuddleStore', () => {
     store.joinHuddle({ code: 'H1', alias: 'Player3', kind: 'guest' });
 
     const huddle = store.huddles.get('H1')!;
-    huddle.players[1].connected = false; // Player2 is offline
+    const initialSummary = toHuddleSummary(huddle);
+    initialSummary.players[1].connected = false; // Player2 is offline
 
     const afterHostLeaves = store.removePlayer('Host1', 'guest', undefined, 'H1');
     assert.equal(afterHostLeaves.closedHuddleCode, null);
-    assert.equal(afterHostLeaves.updatedHuddle?.hostAlias, 'Player3');
+    assert.ok(afterHostLeaves.updatedHuddle);
+    assert.equal(toHuddleSummary(afterHostLeaves.updatedHuddle).hostAlias, 'Player3');
 
     store.removePlayer('Player2', 'guest', undefined, 'H1');
     const afterLastLeaves = store.removePlayer('Player3', 'guest', undefined, 'H1');

@@ -1,203 +1,277 @@
-<main class="landing-shell">
-  <div class="brand-lockup">
-    <h1>HexHuddle</h1>
-    <span class="brand-by">by</span>
-    <img
-      src="/assets/hexbox_logo.png"
-      alt="Hexbox"
-      class="brand-logo"
-    />
-  </div>
+<div class="landing-shell">
+  <header class="landing-header">
+    <div class="hero-emblem-wrap">
+      <img src="/assets/hexhuddle.gif" alt="HexHuddle animated emblem" class="hero-emblem" />
+    </div>
+    <div class="brand-row">
+      <h1><span class="brand-hex">Hex</span>Huddle</h1>
+    </div>
+    <p class="tagline">
+      Collaborative games and missions.<br />
+      For team building - For fun<br />
+      Browser based - Zero download.
+    </p>
+    <button
+      type="button"
+      class="secondary-btn compact-btn about-toggle"
+      [attr.aria-expanded]="aboutOpen()"
+      (click)="toggleAbout()"
+    >
+      {{ aboutOpen() ? 'Hide About HexHuddle' : 'About HexHuddle' }}
+    </button>
 
-  <section class="landing-card" aria-label="HexHuddle Entry">
-    <header class="card-header">
-      <p class="subtitle">
-        Collaborative multiplayer browser experiences for high end team building or just for fun ... or both
+    @if (aboutOpen()) {
+    <section class="about-panel" aria-label="About HexHuddle">
+      <p class="about-lead">
+        Separate spaces. Shared goals. Talk it out—no chat box. Nobody makes it alone.
       </p>
-    </header>
 
-    <nav class="mode-tabs" role="tablist" aria-label="Entry mode">
-      <button
-        type="button"
-        role="tab"
-        [class.active]="mode() === 'pseudo'"
-        [attr.aria-selected]="mode() === 'pseudo'"
-        (click)="selectMode('pseudo')"
-      >
-        Play as Guest
+      <div class="about-keywords" aria-label="Core mechanics">
+        <span class="about-pill pill-teal">Own Space</span>
+        <span class="about-pill pill-cyan">Shared Fate</span>
+        <span class="about-pill pill-amber">No Chat Box</span>
+        <span class="about-pill pill-purple">Live Co-op</span>
+        <span class="about-pill pill-cyan">Zero Install</span>
+      </div>
+
+      <div class="about-tiers">
+        <h4>Tiers at a glance</h4>
+        <div class="about-tier-grid">
+          <div class="about-tier-card">
+            <strong>HuddleUp</strong>
+            <div class="tier-tags">
+              <span>2–4 Players</span>
+              <span>Public &amp; Guest</span>
+              <span>Own Space</span>
+            </div>
+          </div>
+          <div class="about-tier-card">
+            <strong>CrewUp</strong>
+            <div class="tier-tags">
+              <span>Invite Codes</span>
+              <span>Custom Labels</span>
+              <span>Bigger Groups</span>
+            </div>
+          </div>
+          <div class="about-tier-card">
+            <strong>LinkUp</strong>
+            <div class="tier-tags">
+              <span>Ongoing Huddles</span>
+              <span>Saved Templates</span>
+              <span>Multi-Space</span>
+            </div>
+          </div>
+          <div class="about-tier-card">
+            <strong>MasterUp</strong>
+            <div class="tier-tags">
+              <span>In-World GM</span>
+              <span>Live Twists</span>
+              <span>Guided Play</span>
+            </div>
+          </div>
+          <div class="about-tier-card">
+            <strong>TeamCraft</strong>
+            <div class="tier-tags">
+              <span>Event Codes</span>
+              <span>Custom Brand</span>
+              <span>High Capacity</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    }
+  </header>
+
+  @if (session.isSignedIn()) {
+  <div class="resume-banner">
+    <span>
+      Saved session: <strong>{{ session.alias() }}</strong>
+      @if (sessionPlanLabel(); as planLabel) {
+      <span class="plan-tag">· {{ planLabel }}</span>
+      }
+    </span>
+    <div class="resume-actions">
+      <button type="button" class="primary-btn compact-btn" [disabled]="busy()" (click)="resumeSession()">
+        Resume as {{ session.alias() }}
       </button>
-
-      <button
-        type="button"
-        role="tab"
-        [class.active]="mode() === 'known'"
-        [attr.aria-selected]="mode() === 'known'"
-        (click)="selectMode('known')"
-      >
-        Sign In
+      <button type="button" class="secondary-btn compact-btn" [disabled]="busy()" (click)="clearSavedSession()">
+        Clear
       </button>
+    </div>
+  </div>
+  }
 
-      <button
-        type="button"
-        role="tab"
-        [class.active]="mode() === 'event'"
-        [attr.aria-selected]="mode() === 'event'"
-        (click)="selectMode('event')"
-      >
-        Join Event
-      </button>
-    </nav>
+  <nav class="mode-tabs" role="tablist" aria-label="Entry mode">
+    <button type="button" role="tab" class="mode-tab" [class.active]="mode() === 'pseudo'"
+      [attr.aria-selected]="mode() === 'pseudo'" [disabled]="busy()" (click)="selectMode('pseudo')">
+      <span class="tab-title">Quick Pseudo</span>
+      <span class="tab-desc">Jump into waiting huddles</span>
+    </button>
+    <button type="button" role="tab" class="mode-tab" [class.active]="mode() === 'known'"
+      [attr.aria-selected]="mode() === 'known'" [disabled]="busy()" (click)="selectMode('known')">
+      <span class="tab-title">Account</span>
+      <span class="tab-desc">Sign in or open an account</span>
+    </button>
+    <button type="button" role="tab" class="mode-tab" [class.active]="mode() === 'event'"
+      [attr.aria-selected]="mode() === 'event'" [disabled]="busy()" (click)="selectMode('event')">
+      <span class="tab-title">Event Code</span>
+      <span class="tab-desc">Join with an event code</span>
+    </button>
+  </nav>
 
-    @if (mode() === 'pseudo') {
-      <form class="mode-form" (ngSubmit)="submitPseudo()">
-        <p class="mode-hint">
-          Jump straight in with a display name—no account needed. Guests can join open
-          <strong>waiting</strong> huddles.
-        </p>
+  @if (errorMessage()) {
+  <div class="error-banner" role="alert">
+    {{ errorMessage() }}
+  </div>
+  }
 
-        <label class="field">
-          <span>Display Name</span>
-          <input
-            type="text"
-            name="pseudo"
-            maxlength="24"
-            placeholder="Pick a display name"
-            [(ngModel)]="pseudo"
-            [disabled]="busy()"
-            required
-          />
+  <main class="landing-card">
+    <div class="mode-panel-header">
+      <h2 class="mode-panel-title">
+        @if (mode() === 'pseudo') {
+          Quick Pseudo
+        } @else if (mode() === 'known') {
+          Account
+        } @else {
+          Event Code
+        }
+      </h2>
+    </div>
+
+    <div class="mode-panel-body">
+      @if (mode() === 'pseudo') {
+      <form (ngSubmit)="submitPseudo()" class="stack-form">
+        <label>
+          Choose a pseudo
+          <input type="text" name="pseudo" [(ngModel)]="pseudo" maxlength="24" placeholder="e.g. Alex" [disabled]="busy()"
+            required />
         </label>
-
         <button type="submit" class="primary-btn" [disabled]="busy()">
-          {{ busy() ? 'Checking...' : 'Browse Waiting Huddles' }}
+          {{ busy() ? 'Checking pseudo...' : 'Enter waiting huddles' }}
         </button>
       </form>
-    }
+      }
 
-    @if (mode() === 'known') {
-      <form class="mode-form" (ngSubmit)="submitKnownUser()">
-        <p class="mode-hint">
-          @if (!creatingAccount()) {
-            Sign in with your account to keep your identity and send or receive friend invites.
-          } @else {
-            Create an account to keep your identity and send or receive friend invites.
+      @if (mode() === 'known') {
+      <div class="auth-switch">
+        <button type="button" class="link-btn" [class.active]="!creatingAccount()" [disabled]="busy()"
+          (click)="toggleCreateAccount(false)">
+          Sign in
+        </button>
+        <button type="button" class="link-btn" [class.active]="creatingAccount()" [disabled]="busy()"
+          (click)="toggleCreateAccount(true)">
+          Open new account
+        </button>
+      </div>
+
+      @if (creatingAccount() && activeCreationStep() === 'select') {
+      <div class="step-gate">
+        <div class="step-gate-header">
+          <div>
+            <span class="step-badge">Step 1 of 2 · Select a plan</span>
+            <h3>Choose your tier before creating an account</h3>
+            <p>Preview mode only—no payment or billing is required.</p>
+          </div>
+          <button type="button" class="secondary-btn compact-btn" [disabled]="busy()" (click)="togglePlansPreview()">
+            {{ showPlansPreview() ? 'Hide full comparison' : 'Compare all plans' }}
+          </button>
+        </div>
+
+        @if (showPlansPreview()) {
+        <app-plans [embedded]="true" (closed)="togglePlansPreview(false)" />
+        } @else {
+        <div class="tier-select-grid" role="radiogroup" aria-label="Select account tier">
+          @for (option of planOptions; track option.id) {
+          <button type="button" class="tier-option" [class.selected]="selectedPlan() === option.id"
+            [attr.aria-checked]="selectedPlan() === option.id" role="radio" [disabled]="busy()"
+            (click)="choosePlan(option.id)">
+            <div class="tier-option-top">
+              <strong>{{ option.label }}</strong>
+              @if (option.id !== 'corporate') {
+              <span>${{ option.priceMonthly }}/mo</span>
+              } @else {
+              <span>Custom</span>
+              }
+            </div>
+            <p>{{ option.summary }}</p>
+          </button>
           }
-        </p>
-
-        <label class="field">
-          <span>Username</span>
-          <input
-            type="text"
-            name="username"
-            autocomplete="username"
-            placeholder="your_username"
-            [(ngModel)]="username"
-            [disabled]="busy()"
-            required
-          />
-        </label>
-
-        @if (creatingAccount()) {
-          <label class="field">
-            <span>Display Alias <small>(optional)</small></span>
-            <input
-              type="text"
-              name="displayAlias"
-              maxlength="24"
-              placeholder="Defaults to username"
-              [(ngModel)]="displayAlias"
-              [disabled]="busy()"
-            />
-          </label>
+        </div>
         }
 
-        <label class="field">
-          <span>Password</span>
-          <input
-            type="password"
-            name="password"
-            [attr.autocomplete]="creatingAccount() ? 'new-password' : 'current-password'"
-            placeholder="••••••••"
-            [(ngModel)]="password"
-            [disabled]="busy()"
-            required
-          />
+        <div class="step-actions">
+          <button type="button" class="primary-btn" [disabled]="busy() || !selectedPlan()"
+            (click)="confirmPlanSelection()">
+            Continue with {{ selectedPlanOption()?.label ?? 'selected tier' }}
+          </button>
+        </div>
+      </div>
+      } @else {
+      <form (ngSubmit)="submitKnownUser()" class="stack-form">
+        @if (creatingAccount()) {
+        <div class="selected-plan-bar">
+          <span>
+            Step 2 of 2 · Selected tier:
+            <strong>{{ selectedPlanOption()?.label }}</strong>
+          </span>
+          <button type="button" class="link-btn" [disabled]="busy()" (click)="changeSelectedPlan()">
+            Change plan
+          </button>
+        </div>
+        }
+
+        <label>
+          Username
+          <input type="text" name="username" [(ngModel)]="username" [disabled]="busy()" autocomplete="username"
+            required />
         </label>
 
         @if (creatingAccount()) {
-          <label class="field">
-            <span>Confirm Password</span>
-            <input
-              type="password"
-              name="confirmPassword"
-              autocomplete="new-password"
-              placeholder="Repeat password"
-              [(ngModel)]="confirmPassword"
-              [disabled]="busy()"
-              required
-            />
-          </label>
+        <label>
+          Display alias (optional)
+          <input type="text" name="displayAlias" [(ngModel)]="displayAlias" maxlength="24" [disabled]="busy()" />
+        </label>
+        }
+
+        <label>
+          Password
+          <input type="password" name="password" [(ngModel)]="password" [disabled]="busy()"
+            [attr.autocomplete]="creatingAccount() ? 'new-password' : 'current-password'" required />
+        </label>
+
+        @if (creatingAccount()) {
+        <label>
+          Confirm password
+          <input type="password" name="confirmPassword" [(ngModel)]="confirmPassword" [disabled]="busy()"
+            autocomplete="new-password" required />
+        </label>
         }
 
         <button type="submit" class="primary-btn" [disabled]="busy()">
           {{ busy() ? 'Please wait...' : knownSubmitLabel() }}
         </button>
-
-        <p class="auth-switch-text">
-          @if (!creatingAccount()) {
-            Don't have an account yet?
-            <button type="button" class="link-btn" (click)="toggleCreateAccount(true)">
-              Create an account
-            </button>
-          } @else {
-            Already have an account?
-            <button type="button" class="link-btn" (click)="toggleCreateAccount(false)">
-              Sign in
-            </button>
-          }
-        </p>
       </form>
-    }
+      }
+      }
 
-    @if (mode() === 'event') {
-      <form class="mode-form" (ngSubmit)="submitEventCode()">
-        <p class="mode-hint">
-          Have a code from a host, workshop, or team session? Enter it below to join your group.
-        </p>
-
-        <label class="field">
-          <span>Event Code</span>
-          <input
-            type="text"
-            name="eventCode"
-            maxlength="20"
-            placeholder="e.g. HR-TEAM-2026"
-            [(ngModel)]="eventCode"
-            [disabled]="busy()"
-            required
-          />
+      @if (mode() === 'event') {
+      <form (ngSubmit)="submitEventCode()" class="stack-form">
+        <label>
+          Event code
+          <input type="text" name="eventCode" [(ngModel)]="eventCode" placeholder="e.g. SUMMIT26" [disabled]="busy()"
+            required />
         </label>
-
-        <label class="field">
-          <span>Your Name <small>(optional)</small></span>
-          <input
-            type="text"
-            name="eventParticipantName"
-            maxlength="24"
-            placeholder="Shown to your group"
-            [(ngModel)]="eventParticipantName"
-            [disabled]="busy()"
-          />
+        <label>
+          Participant name (optional)
+          <input type="text" name="eventParticipantName" [(ngModel)]="eventParticipantName" maxlength="24"
+            [disabled]="busy()" />
         </label>
-
         <button type="submit" class="primary-btn" [disabled]="busy()">
-          {{ busy() ? 'Validating...' : 'Join Event' }}
+          {{ busy() ? 'Validating code...' : 'Join event huddle' }}
         </button>
       </form>
-    }
-
-    @if (errorMessage()) {
-      <p class="error-text" role="alert">{{ errorMessage() }}</p>
-    }
-  </section>
-</main>
+      }
+    </div>
+  </main>
+</div>
